@@ -241,7 +241,9 @@ void CMapGameController::drawHUD()
 		sequence == GAME_STATE_PLAYANDSHOWCOUNTDOWN || sequence == GAME_STATE_CHECKFORISLAND ||
 		sequence == GAME_STATE_SHOWINTERMIDEATERESULT || sequence == GAME_STATE_SHOWFINALRESULT)
 	{
-		fboProjWindow.draw(0, 0);
+		if (fboProjWindow.isAllocated()) {
+			fboProjWindow.getTexture().draw(0, 0);
+		}
 	}
 }
 

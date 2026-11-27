@@ -24,6 +24,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 ***********************************************************************/
 
 #include "SandSurfaceRenderer.h"
+#include <algorithm>
 
 using namespace ofxCSG;
 
@@ -42,8 +43,8 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
 	contourLineDistance = 10.0; // Elevation distance between adjacent topographic contour lines in millimiters
     
     // Initialize the fbos and images
-    projResX = projWindow->getWidth();
-    projResY = projWindow->getHeight();
+    projResX = std::max(1, projWindow->getWidth());
+    projResY = std::max(1, projWindow->getHeight());
     contourLineFramebufferObject.allocate(projResX+1, projResY+1, GL_RGBA);
     contourLineFramebufferObject.begin();
     ofClear(0,0,0,255);
@@ -260,7 +261,9 @@ void SandSurfaceRenderer::drawMainWindow(float x, float y, float width, float he
 
 void SandSurfaceRenderer::drawProjectorWindow(){
     ofSetColor(255, 255, 255);
-	fboProjWindow.draw(0,0);
+	if (fboProjWindow.isAllocated()) {
+		fboProjWindow.getTexture().draw(0, 0);
+	}
 }
 
 void SandSurfaceRenderer::drawSandbox() {
@@ -268,6 +271,7 @@ void SandSurfaceRenderer::drawSandbox() {
     ofBackground(0);
     kinectProjector->bind();
     heightMapShader.begin();
+    heightMapShader.setUniformTexture("tex0", kinectProjector->getTexture(), 0);
     heightMapShader.setUniformMatrix4f("kinectProjMatrix",transposedKinectProjMatrix);
     heightMapShader.setUniformMatrix4f("kinectWorldMatrix",transposedKinectWorldMatrix);
     heightMapShader.setUniform2f("heightColorMapTransformation",ofVec2f(heightMapScale,heightMapOffset));
@@ -289,6 +293,7 @@ void SandSurfaceRenderer::prepareContourLinesFbo()
     ofClear(255,255,255, 0);
     kinectProjector->bind();
 	elevationShader.begin();
+    elevationShader.setUniformTexture("tex0", kinectProjector->getTexture(), 0);
     elevationShader.setUniformMatrix4f("kinectProjMatrix",transposedKinectProjMatrix);
     elevationShader.setUniformMatrix4f("kinectWorldMatrix",transposedKinectWorldMatrix);
     elevationShader.setUniform2f("contourLineFboTransformation",ofVec2f(contourLineFboScale,contourLineFboOffset));

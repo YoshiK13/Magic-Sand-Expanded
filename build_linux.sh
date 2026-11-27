@@ -188,10 +188,35 @@ rm -f AppDir/usr/lib/libGLX.so*         # GLX dispatch
 rm -f AppDir/usr/lib/libGLX_*.so*       # GLX vendor-specific (nvidia, mesa)
 rm -f AppDir/usr/lib/libEGL.so*         # EGL dispatch
 rm -f AppDir/usr/lib/libEGL_*.so*       # EGL vendor-specific
+rm -f AppDir/usr/lib/libOpenGL*         # GLVND libOpenGL
+rm -f AppDir/usr/lib/libglapi*          # Mesa internal GL API dispatch
 rm -f AppDir/usr/lib/libGLdispatch*     # GLVND dispatch layer
 rm -f AppDir/usr/lib/libdrm*            # Direct Rendering Manager
 rm -f AppDir/usr/lib/libgbm*            # Generic Buffer Management
 rm -f AppDir/usr/lib/libvulkan*         # Vulkan loader
+
+# --- X11 / XCB / Wayland protocol (NEVER bundle — must match host Xorg/XWayland & drivers) ---
+rm -f AppDir/usr/lib/libX11*
+rm -f AppDir/usr/lib/libxcb*
+rm -f AppDir/usr/lib/libXext*
+rm -f AppDir/usr/lib/libXrandr*
+rm -f AppDir/usr/lib/libXi*
+rm -f AppDir/usr/lib/libXcursor*
+rm -f AppDir/usr/lib/libXinerama*
+rm -f AppDir/usr/lib/libXxf86vm*
+rm -f AppDir/usr/lib/libXfixes*
+rm -f AppDir/usr/lib/libXdamage*
+rm -f AppDir/usr/lib/libXcomposite*
+rm -f AppDir/usr/lib/libXrender*
+rm -f AppDir/usr/lib/libXau*
+rm -f AppDir/usr/lib/libXdmcp*
+rm -f AppDir/usr/lib/libxshmfence*
+rm -f AppDir/usr/lib/libwayland*
+rm -f AppDir/usr/lib/libxkbcommon*
+
+# --- C++ / GCC runtime (NEVER bundle — avoids GLIBCXX mismatch with host Mesa LLVM / NVIDIA) ---
+rm -f AppDir/usr/lib/libstdc++.so*
+rm -f AppDir/usr/lib/libgcc_s.so*
 
 # --- Core glibc runtime (NEVER bundle) ---
 rm -f AppDir/usr/lib/libc.so*
@@ -203,6 +228,15 @@ rm -f AppDir/usr/lib/libm.so*
 rm -f AppDir/usr/lib/ld-linux*
 
 echo "✓ System library purge complete."
+
+# 6c. Automated post-purge audit
+FORBIDDEN_LIBS=$(find AppDir/usr/lib -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' | grep -E '^(libGL\.|libGLX|libEGL|libOpenGL|libglapi|libGLdispatch|libdrm|libgbm|libvulkan|libX11|libxcb|libXext|libXrandr|libXi\.|libXcursor|libXinerama|libXxf86vm|libXfixes|libXdamage|libXcomposite|libXrender|libXau|libXdmcp|libxshmfence|libwayland|libxkbcommon|libstdc\+\+\.|libgcc_s\.|libusb|libudev|libsystemd)' || true)
+if [ -n "$FORBIDDEN_LIBS" ]; then
+    echo "ERROR: Forbidden host libraries still present in AppDir/usr/lib:"
+    echo "$FORBIDDEN_LIBS"
+    exit 1
+fi
+echo "✓ Post-purge AppDir library audit passed."
 
 # 7. Compile compatibility shim for Wayland / XWayland
 echo "Compiling XWayland compatibility shim..."
@@ -257,24 +291,100 @@ export PATH="$HERE/usr/bin:$PATH"
 # They are exported right before launching the Magic Sand binary.
 
 # ==============================================================================
-# Smart Hybrid GPU Offload Dispatcher
+# Smart Multi-GPU Selection & CLI Flags
 # ==============================================================================
-# On dual-GPU laptops (NVIDIA Optimus / AMD Switchable), ensure high-performance
-# rendering on discrete GPU unless the user has explicitly defined another preference.
-if [ -z "$__NV_PRIME_RENDER_OFFLOAD" ] && [ -d /proc/driver/nvidia ]; then
-    if command -v __nv_prime_run >/dev/null 2>&1 || [ -f /usr/share/glvnd/egl_vendor.d/10_nvidia.json ] || [ -f /usr/lib/x86_64-linux-gnu/libGLX_nvidia.so.0 ] || [ -f /usr/lib64/libGLX_nvidia.so.0 ] || [ -f /usr/lib/libGLX_nvidia.so.0 ]; then
+GPU_MODE="auto"
+RUN_DIAGNOSTICS=false
+APP_ARGS=()
+
+print_usage() {
+    cat << 'USAGE_EOF'
+Magic Sand AppImage Launcher
+
+Usage: Magic-Sand-x86_64.AppImage [OPTIONS]
+
+Options:
+  --gpu=auto          Use the system's active OpenGL/GLX provider (default)
+  --gpu=nvidia        Force NVIDIA PRIME render offload (__GLX_VENDOR_LIBRARY_NAME=nvidia)
+  --gpu=mesa          Force Mesa GLX provider (__GLX_VENDOR_LIBRARY_NAME=mesa)
+  --gpu=software      Force Mesa software rasterizer (LIBGL_ALWAYS_SOFTWARE=1)
+  --diagnostics       Print system GPU, display session, and library linkage info, then exit
+  --setup             Configure Kinect udev rules and 64 MB USB kernel buffer (alias: --setup-kinect)
+  --uninstall         Remove Kinect udev rules and USB buffer config (alias: --uninstall-kinect)
+  -h, --help          Show this help message and exit
+USAGE_EOF
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --gpu=auto|--gpu=nvidia|--gpu=mesa|--gpu=software)
+            GPU_MODE="${arg#--gpu=}"
+            ;;
+        --diagnostics)
+            RUN_DIAGNOSTICS=true
+            ;;
+        -h|--help)
+            print_usage
+            exit 0
+            ;;
+        *)
+            APP_ARGS+=("$arg")
+            ;;
+    esac
+done
+
+case "$GPU_MODE" in
+    nvidia)
         export __NV_PRIME_RENDER_OFFLOAD=1
         export __GLX_VENDOR_LIBRARY_NAME=nvidia
-        export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json${VK_ICD_FILENAMES:+:$VK_ICD_FILENAMES}
-        echo "[Magic Sand] NVIDIA discrete GPU detected: PRIME render offload enabled."
-    fi
-elif [ -z "$DRI_PRIME" ] && command -v lspci >/dev/null 2>&1; then
-    if lspci 2>/dev/null | grep -i "VGA.*\[AMD/ATI\]" | grep -iq "Radeon"; then
-        if [ "$(lspci 2>/dev/null | grep -ic "VGA\|3D")" -gt 1 ]; then
-            export DRI_PRIME=1
-            echo "[Magic Sand] AMD hybrid graphics detected: DRI_PRIME=1 enabled."
+        if [ -f /usr/share/vulkan/icd.d/nvidia_icd.json ]; then
+            export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/nvidia_icd.json${VK_ICD_FILENAMES:+:$VK_ICD_FILENAMES}
         fi
+        echo "[Magic Sand] GPU mode: nvidia (PRIME render offload enabled)."
+        ;;
+    mesa)
+        unset __NV_PRIME_RENDER_OFFLOAD __VK_LAYER_NV_optimus
+        export __GLX_VENDOR_LIBRARY_NAME=mesa
+        echo "[Magic Sand] GPU mode: mesa (GLX vendor set to mesa)."
+        ;;
+    software)
+        unset __NV_PRIME_RENDER_OFFLOAD __VK_LAYER_NV_optimus __GLX_VENDOR_LIBRARY_NAME
+        export LIBGL_ALWAYS_SOFTWARE=1
+        echo "[Magic Sand] GPU mode: software (LIBGL_ALWAYS_SOFTWARE=1)."
+        ;;
+    auto|*)
+        echo "[Magic Sand] GPU mode: auto (using host default OpenGL provider)."
+        ;;
+esac
+
+if [ "$RUN_DIAGNOSTICS" = true ]; then
+    echo "=========================================================="
+    echo " Magic Sand Diagnostics"
+    echo "=========================================================="
+    echo "Kernel: $(uname -a)"
+    if [ -f /etc/os-release ]; then
+        echo "OS: $(grep -E '^(NAME|PRETTY_NAME|VERSION_ID)=' /etc/os-release | tr '\n' ' ')"
     fi
+    echo "Session: XDG_SESSION_TYPE=${XDG_SESSION_TYPE:-unset} WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-unset} DISPLAY=${DISPLAY:-unset}"
+    echo "GPU Mode: $GPU_MODE"
+    echo "GPU Env: __NV_PRIME_RENDER_OFFLOAD=${__NV_PRIME_RENDER_OFFLOAD:-unset} __GLX_VENDOR_LIBRARY_NAME=${__GLX_VENDOR_LIBRARY_NAME:-unset} DRI_PRIME=${DRI_PRIME:-unset} LIBGL_ALWAYS_SOFTWARE=${LIBGL_ALWAYS_SOFTWARE:-unset}"
+    if command -v lspci >/dev/null 2>&1; then
+        echo "--- PCI Display Devices ---"
+        lspci 2>/dev/null | grep -iE 'vga|3d|display' || true
+    fi
+    if command -v glxinfo >/dev/null 2>&1; then
+        echo "--- glxinfo -B ---"
+        glxinfo -B 2>&1 || true
+    fi
+    echo "--- Bundled vs Host Shared Library Resolution (ldd) ---"
+    LDD_OUT=$(LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$HERE/usr/bin/Magic-Sand" 2>&1 || true)
+    echo "$LDD_OUT"
+    if echo "$LDD_OUT" | grep -q "not found"; then
+        echo "WARNING: Missing shared libraries detected above!"
+        exit 1
+    fi
+    echo "✓ All shared libraries resolved cleanly."
+    exit 0
 fi
 
 # ==============================================================================
@@ -474,8 +584,8 @@ if [ -f "$HERE/usr/lib/libxwayland_fix.so" ]; then
     export LD_PRELOAD="$HERE/usr/lib/libxwayland_fix.so${LD_PRELOAD:+:$LD_PRELOAD}"
 fi
 
-# Execute the Magic Sand binary forwarding all arguments
-exec "$HERE/usr/bin/Magic-Sand" "$@"
+# Execute the Magic Sand binary forwarding remaining arguments
+exec "$HERE/usr/bin/Magic-Sand" "${APP_ARGS[@]}"
 APPRUN_EOF
 chmod +x AppDir/AppRun
 

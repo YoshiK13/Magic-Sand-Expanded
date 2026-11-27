@@ -1238,7 +1238,9 @@ void KinectProjector::askToFlattenSand(){
 }
 
 void KinectProjector::drawProjectorWindow(){
-    fboProjWindow.draw(0,0);
+    if (fboProjWindow.isAllocated()) {
+        fboProjWindow.getTexture().draw(0, 0);
+    }
 }
 
 void KinectProjector::drawMainWindow(float x, float y, float width, float height){

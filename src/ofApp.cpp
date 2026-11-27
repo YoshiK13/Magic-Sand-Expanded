@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 ***********************************************************************/
 
 #include "ofApp.h"
+#include <algorithm>
 
 void ofApp::setup() {
 	// OF basics
@@ -42,7 +43,7 @@ void ofApp::setup() {
 	
 	// Retrieve variables
 	ofVec2f kinectRes = kinectProjector->getKinectRes();
-	ofVec2f projRes = ofVec2f(projWindow->getWidth(), projWindow->getHeight());
+	ofVec2f projRes = ofVec2f(std::max(1, projWindow->getWidth()), std::max(1, projWindow->getHeight()));
 	ofRectangle kinectROI = kinectProjector->getKinectROI();
 	////mainWindowROI = ofRectangle(600, 30, 600, 450);
 	//mainWindowROI = ofRectangle(0, 0, 640, 480);
@@ -76,6 +77,9 @@ void ofApp::update() {
 
 	mapGameController.update();
 	boidGameController.update();
+
+	// Ensure FBO writes in mainWindow context are flushed before secondWindow reads shared textures
+	glFlush();
 }
 
 

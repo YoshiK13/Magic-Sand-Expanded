@@ -324,7 +324,9 @@ void CBoidGameController::drawPreviewHUD(float x, float y, float width, float he
 
 void CBoidGameController::drawScene()
 {
-	fboVehicles.draw(0, 0);
+	if (fboVehicles.isAllocated()) {
+		fboVehicles.getTexture().draw(0, 0);
+	}
 }
 
 void CBoidGameController::drawHUD()
@@ -334,7 +336,9 @@ void CBoidGameController::drawHUD()
 		sequence == GAME_STATE_PLAYANDSHOWCOUNTDOWN ||
 		sequence == GAME_STATE_SHOWFINALRESULT)
 	{
-		fboHUD.draw(0, 0);
+		if (fboHUD.isAllocated()) {
+			fboHUD.getTexture().draw(0, 0);
+		}
 	}
 }
 

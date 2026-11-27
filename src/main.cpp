@@ -29,24 +29,32 @@ bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 	int count;
 	GLFWmonitor** monitors = glfwGetMonitors(&count);
 	cout << "Number of screens found: " << count << endl;
-	if (count > windowsNum) {
-		int xM; int yM;
-		glfwGetMonitorPos(monitors[windowsNum], &xM, &yM); // We take the first monitor
+	if (count > windowsNum && monitors != nullptr && monitors[windowsNum] != nullptr) {
+		int xM = 0; int yM = 0;
+		glfwGetMonitorPos(monitors[windowsNum], &xM, &yM);
 		const GLFWvidmode * desktopMode = glfwGetVideoMode(monitors[windowsNum]);
+		if (desktopMode == nullptr || desktopMode->width <= 0 || desktopMode->height <= 0) {
+			cout << "Monitor " << windowsNum << " video mode unavailable, using fallback 1600x800" << endl;
+			settings.width = 1600;
+			settings.height = 800;
+			settings.setPosition(ofVec2f(xM, yM));
+			return false;
+		}
 
-        cout << "Monitor " << windowsNum << " size: " << desktopMode->width << "x" << desktopMode->height << endl;
+        cout << "Monitor " << windowsNum << " size: " << desktopMode->width << "x" << desktopMode->height
+             << " at (" << xM << ", " << yM << ")" << endl;
 		
 		if (windowsNum == 0)
 		{
 			// Make main window almost full screen - but just a bit of space around to be able to grab other windows
-			settings.width = desktopMode->width * 4.0 / 5.0;
-			settings.height = desktopMode->height * 4.0 / 5.0;
+			settings.width = std::max(1, (int)(desktopMode->width * 4.0 / 5.0));
+			settings.height = std::max(1, (int)(desktopMode->height * 4.0 / 5.0));
 		}
 		else
 		{
 			// Projector window full screen
-			settings.width = desktopMode->width;
-			settings.height = desktopMode->height;
+			settings.width = std::max(1, desktopMode->width);
+			settings.height = std::max(1, desktopMode->height);
 		}
 
 		settings.setPosition(ofVec2f(xM, yM));
@@ -86,6 +94,16 @@ int main() {
 	settings.decorated = true;
 	settings.title = "Magic-Sand " + MagicSandVersion;
 	shared_ptr<ofAppBaseWindow> mainWindow = ofCreateWindow(settings);
+
+	const char* glVendor   = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
+	const char* glRenderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
+	const char* glVersion  = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+	const char* glslVer    = reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION));
+	ofLogNotice("MagicSand") << "OpenGL Vendor: " << (glVendor ? glVendor : "unknown");
+	ofLogNotice("MagicSand") << "OpenGL Renderer: " << (glRenderer ? glRenderer : "unknown");
+	ofLogNotice("MagicSand") << "OpenGL Version: " << (glVersion ? glVersion : "unknown")
+	                         << " | GLSL: " << (glslVer ? glslVer : "unknown")
+	                         << " | ProgrammableRenderer: " << (ofIsGLProgrammableRenderer() ? "yes" : "no");
     
 	setWindowDimensions(settings, 0);
 	mainWindow->setWindowPosition(ofGetScreenWidth() / 2 - settings.width / 2, ofGetScreenHeight() / 2 - settings.height / 2);
