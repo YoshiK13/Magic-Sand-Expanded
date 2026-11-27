@@ -954,7 +954,7 @@ bool CMapGameController::ConnectedComponentAnalysis()
 	}
 
 	std::vector<std::vector<cv::Point> > contours;
-	cv::findContours(bw, contours, CV_RETR_EXTERNAL, CV_CHAIN_APPROX_NONE);
+	cv::findContours(bw, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
 	if (contours.size() == 0)
 	{
 		ofLogVerbose("CMapGameController") << "ConnectedComponentAnalysis(): could not find any contours";
@@ -975,7 +975,7 @@ bool CMapGameController::ConnectedComponentAnalysis()
 	ofLogVerbose("CMapGameController") << "Found max contour with " + ofToString(MaxCont) + " points";
 
 	maxBLOBImage = cv::Mat::zeros(bw.size(), CV_8UC1);
-	drawContours(maxBLOBImage, contours, maxID, 255,  CV_FILLED, 8); // Draws as a filled image
+	drawContours(maxBLOBImage, contours, maxID, 255, cv::FILLED, 8); // Draws as a filled image
 
 	if (debugOn)
 	{

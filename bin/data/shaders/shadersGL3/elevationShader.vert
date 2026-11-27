@@ -61,12 +61,12 @@ void main()
     float depth = depth1 * depthTransformation.x + depthTransformation.y;
     
     pos.z = depth;
-    pos.w = 1;
+    pos.w = 1.0;
     
     /* Transform the vertex from depth image space to world space: */
     vec4 vertexCc = kinectWorldMatrix * pos;  // Transposed multiplication (Row-major order VS col major order
     vec4 vertexCcx = vertexCc * depth;
-    vertexCcx.w = 1;
+    vertexCcx.w = 1.0;
     
     /* Take into account baseplane orientation and location: */
     float elevation = dot(basePlaneEq,vertexCcx);///vertexCc.w;
@@ -76,8 +76,8 @@ void main()
     vec4 screenPos = kinectProjMatrix * vertexCcx;
     vec4 projectedPoint = screenPos / screenPos.z;
     
-    projectedPoint.z = 0;
-    projectedPoint.w = 1;
+    projectedPoint.z = 0.0;
+    projectedPoint.w = 1.0;
     
 	gl_Position = modelViewProjectionMatrix * projectedPoint;
 }

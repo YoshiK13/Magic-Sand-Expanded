@@ -2,12 +2,12 @@
 set -e
 
 # ==============================================================================
-# Linux Build Script for Magic Sand (AppImage Generator)
+# Linux Build Script for Magic Sand (AppImage Generator — OF 0.12.1 / Ubuntu 22.04)
 # ==============================================================================
 # Features:
-# 1. Reproducible build using Docker on Ubuntu 16.04 (glibc 2.23+ runtime compatibility).
-# 2. Automated patch for Kinect v1 (K4W / Model 1473: FREENECT_DEVICE_CAMERA).
-# 3. Wayland / XWayland compatibility shim to prevent GLFW 3.1 crash.
+# 1. Reproducible build using Docker on Ubuntu 22.04 (glibc 2.35+, GCC 11, C++17).
+# 2. openFrameworks 0.12.1 + GLFW 3.3+ + OpenCV 4 + OpenGL 3.2 Core (with --gl2 fallback).
+# 3. Portable Multi-OS addon patch script (patches/patch_addons_of012.sh).
 # 4. Mutable user data management (~/Magic-Sand/data or portable ./data):
 #    Bypasses read-only AppImage filesystem (SquashFS), allowing loading and
 #    saving calibrations, configuration XMLs, colormaps, and game scores.
@@ -43,7 +43,7 @@ trap cleanup EXIT INT TERM
 
 echo "==> [1/4] Generating Dockerfile.build..."
 cat << 'DOCKER_EOF' > Dockerfile.build
-FROM ubuntu:16.04
+FROM ubuntu:22.04
 
 # Avoid interactive prompts during package installation
 ENV DEBIAN_FRONTEND=noninteractive
@@ -59,30 +59,32 @@ RUN apt-get update && apt-get install -y \
     fuse \
     file \
     imagemagick \
-    software-properties-common \
+    ca-certificates \
+    lsb-release \
+    libopencv-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Download and install openFrameworks 0.9.3
+# Download and install openFrameworks 0.12.1
 WORKDIR /opt
-RUN wget -q https://openframeworks.cc/versions/v0.9.3/of_v0.9.3_linux64_release.tar.gz && \
-    tar -xzf of_v0.9.3_linux64_release.tar.gz && \
-    mv of_v0.9.3_linux64_release of && \
-    rm of_v0.9.3_linux64_release.tar.gz
+RUN wget -q https://github.com/openframeworks/openFrameworks/releases/download/0.12.1/of_v0.12.1_linux64_gcc6_release.tar.gz -O of_v0.12.1.tar.gz && \
+    tar -xzf of_v0.12.1.tar.gz && \
+    mv of_v0.12.1_linux64* of && \
+    rm of_v0.12.1.tar.gz
+
+WORKDIR /opt/of/scripts/linux
+RUN ./download_libs.sh
 
 WORKDIR /opt/of/scripts/linux/ubuntu
-RUN sudo ./install_dependencies.sh -y && \
-    sudo ./install_codecs.sh -y || true
+RUN apt-get remove -y libunwind-14 || true && \
+    ./install_dependencies.sh -y && \
+    (./install_codecs.sh -y || true)
 
 WORKDIR /opt/of/libs/openFrameworksCompiled/project
 RUN make -j$(nproc)
 
-# Patch ofxKinect to open FREENECT_DEVICE_CAMERA only
-# Kinect for Windows (K4W / Model 1473) fails if motor or audio subdevices are requested
-RUN sed -i 's/FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA/FREENECT_DEVICE_CAMERA/g' /opt/of/addons/ofxKinect/src/ofxKinect.cpp
-
-# Download required addons for Magic Sand
+# Download required addons for Magic Sand (latest master branches compatible with OF 0.12 / OpenCV 4)
 WORKDIR /opt/of/addons
-RUN git clone -b stable https://github.com/kylemcdonald/ofxCv.git && \
+RUN git clone https://github.com/kylemcdonald/ofxCv.git && \
     git clone https://github.com/braitsch/ofxParagraph.git && \
     git clone https://github.com/thomwolf/ofxDatGui.git && \
     git clone https://github.com/braitsch/ofxModal.git
@@ -109,8 +111,10 @@ export OF_ROOT=/opt/of
 # Clean objects from previous compilations
 rm -rf obj
 
-# Ensure ofxKinect camera-only patch is applied
-sed -i 's/FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA/FREENECT_DEVICE_CAMERA/g' /opt/of/addons/ofxKinect/src/ofxKinect.cpp
+# Apply Multi-OS addon patches for OF 0.12.1 + C++17 + K4W Kinect
+if [ -f /workspace/patches/patch_addons_of012.sh ]; then
+    bash /workspace/patches/patch_addons_of012.sh /opt/of/addons
+fi
 
 echo "Compiling Magic-Sand..."
 make APPNAME=Magic-Sand -j$(nproc)
@@ -238,37 +242,7 @@ if [ -n "$FORBIDDEN_LIBS" ]; then
 fi
 echo "✓ Post-purge AppDir library audit passed."
 
-# 7. Compile compatibility shim for Wayland / XWayland
-echo "Compiling XWayland compatibility shim..."
-cat << 'EOF' > /tmp/xwayland_fix.c
-#define _GNU_SOURCE
-#include <X11/Xlib.h>
-#include <X11/XKBlib.h>
-#include <stdlib.h>
-#include <string.h>
-#include <dlfcn.h>
-
-static Bool (*real_XkbQueryExtension)(Display *, int *, int *, int *, int *, int *) = NULL;
-
-Bool XkbQueryExtension(Display *dpy, int *opcode_rtrn, int *event_rtrn, int *error_rtrn, int *major_in_out, int *minor_in_out) {
-    const char *wayland_display = getenv("WAYLAND_DISPLAY");
-    const char *session_type = getenv("XDG_SESSION_TYPE");
-    if (wayland_display || (session_type && strcmp(session_type, "wayland") == 0)) {
-        return False;
-    }
-    if (!real_XkbQueryExtension) {
-        real_XkbQueryExtension = dlsym(RTLD_NEXT, "XkbQueryExtension");
-    }
-    if (real_XkbQueryExtension) {
-        return real_XkbQueryExtension(dpy, opcode_rtrn, event_rtrn, error_rtrn, major_in_out, minor_in_out);
-    }
-    return False;
-}
-EOF
-gcc -shared -fPIC -O2 -o AppDir/usr/lib/libxwayland_fix.so /tmp/xwayland_fix.c -ldl
-rm -f /tmp/xwayland_fix.c
-
-# 8. Generate custom AppRun launcher with mutable data handling and Kinect setup
+# 7. Generate custom AppRun launcher with mutable data handling and Kinect setup
 echo "Generating AppRun launcher script..."
 rm -f AppDir/AppRun
 cat << 'APPRUN_EOF' > AppDir/AppRun
@@ -285,16 +259,17 @@ fi
 export APPDIR="$HERE"
 export PATH="$HERE/usr/bin:$PATH"
 
-# NOTE: LD_LIBRARY_PATH and LD_PRELOAD are intentionally NOT exported globally
-# during script setup to prevent bundled libraries (such as libselinux) from
-# conflicting with native host binaries (e.g., mkdir, cp, chmod, udevadm).
-# They are exported right before launching the Magic Sand binary.
+# NOTE: LD_LIBRARY_PATH is intentionally NOT exported globally during script
+# setup to prevent bundled libraries (such as libselinux) from conflicting
+# with native host binaries (e.g., mkdir, cp, chmod, udevadm).
+# It is exported right before launching the Magic Sand binary.
 
 # ==============================================================================
 # Smart Multi-GPU Selection & CLI Flags
 # ==============================================================================
 GPU_MODE="auto"
 RUN_DIAGNOSTICS=false
+USE_WAYLAND_NATIVE=false
 APP_ARGS=()
 
 print_usage() {
@@ -308,6 +283,8 @@ Options:
   --gpu=nvidia        Force NVIDIA PRIME render offload (__GLX_VENDOR_LIBRARY_NAME=nvidia)
   --gpu=mesa          Force Mesa GLX provider (__GLX_VENDOR_LIBRARY_NAME=mesa)
   --gpu=software      Force Mesa software rasterizer (LIBGL_ALWAYS_SOFTWARE=1)
+  --gl2               Force legacy OpenGL 2.1 compatibility renderer (instead of GL 3.2 Core)
+  --wayland           Allow native Wayland backend instead of forcing XWayland/X11 for monitor placement
   --diagnostics       Print system GPU, display session, and library linkage info, then exit
   --setup             Configure Kinect udev rules and 64 MB USB kernel buffer (alias: --setup-kinect)
   --uninstall         Remove Kinect udev rules and USB buffer config (alias: --uninstall-kinect)
@@ -319,6 +296,12 @@ for arg in "$@"; do
     case "$arg" in
         --gpu=auto|--gpu=nvidia|--gpu=mesa|--gpu=software)
             GPU_MODE="${arg#--gpu=}"
+            ;;
+        --wayland)
+            USE_WAYLAND_NATIVE=true
+            ;;
+        --gl2)
+            APP_ARGS+=("--gl2")
             ;;
         --diagnostics)
             RUN_DIAGNOSTICS=true
@@ -332,6 +315,13 @@ for arg in "$@"; do
             ;;
     esac
 done
+
+# On Wayland, GLFW X11/XWayland is needed so multi-monitor projector placement works reliably
+if [ "$USE_WAYLAND_NATIVE" = false ]; then
+    if [ -n "$WAYLAND_DISPLAY" ] || [ "$XDG_SESSION_TYPE" = "wayland" ]; then
+        export GLFW_PLATFORM="${GLFW_PLATFORM:-x11}"
+    fi
+fi
 
 case "$GPU_MODE" in
     nvidia)
@@ -578,18 +568,15 @@ echo "[Magic Sand] Active data directory: $DATA_ROOT"
 # Change working directory to data container (so relative paths 'data/...' resolve)
 cd "$DATA_CONTAINER"
 
-# Export runtime library paths and shims for the Magic Sand binary
+# Export runtime library path for the Magic Sand binary
 export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-if [ -f "$HERE/usr/lib/libxwayland_fix.so" ]; then
-    export LD_PRELOAD="$HERE/usr/lib/libxwayland_fix.so${LD_PRELOAD:+:$LD_PRELOAD}"
-fi
 
 # Execute the Magic Sand binary forwarding remaining arguments
 exec "$HERE/usr/bin/Magic-Sand" "${APP_ARGS[@]}"
 APPRUN_EOF
 chmod +x AppDir/AppRun
 
-# 9. Create final AppImage with appimagetool
+# 8. Create final AppImage with appimagetool
 echo "Packaging AppImage with appimagetool..."
 export APPIMAGE_EXTRACT_AND_RUN=1
 /opt/appimage/appimagetool-x86_64.AppImage AppDir Magic-Sand-x86_64.AppImage
@@ -600,15 +587,15 @@ echo "==> AppImage created successfully."
 DOCKER_EOF
 chmod +x build_inside_docker.sh
 
-if [ "$1" = "--rebuild" ] || ! docker image inspect magic-sand-appimage-builder > /dev/null 2>&1; then
-    echo "==> [3/4] Building Docker image..."
-    docker build -t magic-sand-appimage-builder -f Dockerfile.build .
+if [ "$1" = "--rebuild" ] || ! docker image inspect magic-sand-appimage-builder-of012 > /dev/null 2>&1; then
+    echo "==> [3/4] Building Docker image (Ubuntu 22.04 + OF 0.12.1)..."
+    docker build -t magic-sand-appimage-builder-of012 -f Dockerfile.build .
 else
-    echo "==> [3/4] Docker image 'magic-sand-appimage-builder' found locally. Reusing (use --rebuild to force rebuild)."
+    echo "==> [3/4] Docker image 'magic-sand-appimage-builder-of012' found locally. Reusing (use --rebuild to force rebuild)."
 fi
 
 echo "==> [4/4] Running compilation and packaging inside Docker container..."
-docker run --rm -v "$(pwd):/workspace" --privileged magic-sand-appimage-builder
+docker run --rm -v "$(pwd):/workspace" --privileged magic-sand-appimage-builder-of012
 
 echo "=============================================================================="
 echo " Build completed successfully!"

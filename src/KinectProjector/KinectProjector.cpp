@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 ***********************************************************************/
 
 #include "KinectProjector.h"
+#include <algorithm>
 #include <sstream>
 
 using namespace ofxCSG;
@@ -507,7 +508,7 @@ void KinectProjector::beginHUD()
 	if (isInverted)
 	{
 		ofTranslate(projRes.x, projRes.y);
-		ofRotate(180.0f);
+		ofRotateDeg(180.0f);
 	}
 }
 
@@ -570,11 +571,11 @@ void KinectProjector::updateROIFromCalibration()
 	ofVec2f b = worldCoordTokinectCoord(projCoordAndWorldZToWorldCoord(projRes.x, 0, basePlaneOffset.z));
 	ofVec2f c = worldCoordTokinectCoord(projCoordAndWorldZToWorldCoord(projRes.x, projRes.y, basePlaneOffset.z));
 	ofVec2f d = worldCoordTokinectCoord(projCoordAndWorldZToWorldCoord(0, projRes.y, basePlaneOffset.z));
-	float x1 = max(a.x, d.x);
-	float x2 = min(b.x, c.x);
-	float y1 = max(a.y, b.y);
-	float y2 = min(c.y, d.y);
-	ofRectangle smallKinectROI = ofRectangle(ofPoint(max(x1, kinectROI.getLeft()), max(y1, kinectROI.getTop())), ofPoint(min(x2, kinectROI.getRight()), min(y2, kinectROI.getBottom())));
+	float x1 = std::max(a.x, d.x);
+	float x2 = std::min(b.x, c.x);
+	float y1 = std::max(a.y, b.y);
+	float y2 = std::min(c.y, d.y);
+	ofRectangle smallKinectROI = ofRectangle(ofPoint(std::max(x1, kinectROI.getLeft()), std::max(y1, kinectROI.getTop())), ofPoint(std::min(x2, kinectROI.getRight()), std::min(y2, kinectROI.getBottom())));
 	kinectROI = smallKinectROI;
 
 	kinectROI.standardize();
@@ -597,7 +598,9 @@ void KinectProjector::updateROIFromColorImage()
         while (threshold < 255){
             kinectColorImage.setROI(0, 0, kinectRes.x, kinectRes.y);
             thresholdedImage = kinectColorImage;
-            cvThreshold(thresholdedImage.getCvImage(), thresholdedImage.getCvImage(), threshold, 255, CV_THRESH_BINARY_INV);
+            cv::Mat threshMat = ofxCv::toCv(thresholdedImage);
+            cv::threshold(threshMat, threshMat, threshold, 255, cv::THRESH_BINARY_INV);
+            thresholdedImage.flagImageChanged();
             contourFinder.findContours(thresholdedImage, 12, kinectRes.x*kinectRes.y, 5, true);
             ofPolyline small = ofPolyline();
             for (int i = 0; i < contourFinder.nBlobs; i++) {
@@ -651,7 +654,9 @@ void KinectProjector::updateROIFromDepthImage(){
     } else if (ROICalibState == ROI_CALIBRATION_STATE_MOVE_UP) {
 	ofLogVerbose("KinectProjector") << "updateROIFromDepthImage(): ROI_CALIBRATION_STATE_MOVE_UP";
 		while (threshold < 255){
-            cvThreshold(thresholdedImage.getCvImage(), thresholdedImage.getCvImage(), 255-threshold, 255, CV_THRESH_TOZERO_INV);
+            cv::Mat threshMat = ofxCv::toCv(thresholdedImage);
+            cv::threshold(threshMat, threshMat, 255 - threshold, 255, cv::THRESH_TOZERO_INV);
+            thresholdedImage.flagImageChanged();
             thresholdedImage.updateTexture();
 //			SaveDepthDebugImageNative(thresholdedImage, counter++);
             contourFinder.findContours(thresholdedImage, 12, kinectRes.x*kinectRes.y, 5, true, false);
@@ -712,11 +717,14 @@ void KinectProjector::updateROIFromFile()
 	ofXml xml;
 	if (xml.load(settingsFile))
 	{
-		xml.setTo("KINECTSETTINGS");
-		kinectROI = xml.getValue<ofRectangle>("kinectROI");
-		setNewKinectROI();
-		ROICalibState = ROI_CALIBRATION_STATE_DONE;
-		return;
+		auto root = xml.getChild("KINECTSETTINGS");
+		if (root && root.getChild("kinectROI"))
+		{
+			kinectROI = ofFromString<ofRectangle>(root.getChild("kinectROI").getValue());
+			setNewKinectROI();
+			ROICalibState = ROI_CALIBRATION_STATE_DONE;
+			return;
+		}
 	}
 	ofLogVerbose("KinectProjector") << "updateROIFromFile(): could not read settings/kinectProjectorSettings.xml";
 	applicationState = APPLICATION_STATE_SETUP;
@@ -1030,7 +1038,7 @@ void KinectProjector::CalibrateNextPoint()
 			}
 
 			cornerSubPix(cvGrayImage, cvPoints, cv::Size(2, 2), cv::Size(-1, -1),   // Rasmus: changed search size to 2 from 11 - since this caused false findings
-				cv::TermCriteria(CV_TERMCRIT_EPS + CV_TERMCRIT_ITER, 30, 0.1));
+				cv::TermCriteria(cv::TermCriteria::EPS | cv::TermCriteria::MAX_ITER, 30, 0.1));
 
 			drawChessboardCorners(cvRgbImage, patternSize, cv::Mat(cvPoints), foundChessboard);
 
@@ -1117,9 +1125,9 @@ void KinectProjector::updateProjKinectManualCalibration(){
     bool foundChessboard = findChessboardCorners(cvRgbImage, patternSize, cvPoints, chessFlags);
     if(foundChessboard) {
         cv::Mat gray;
-        cvtColor(cvRgbImage, gray, CV_RGB2GRAY);
+        cvtColor(cvRgbImage, gray, cv::COLOR_RGB2GRAY);
         cornerSubPix(gray, cvPoints, cv::Size(11, 11), cv::Size(-1, -1),
-                     cv::TermCriteria(CV_TERMCRIT_EPS + CV_TERMCRIT_ITER, 30, 0.1));
+                     cv::TermCriteria(cv::TermCriteria::EPS | cv::TermCriteria::MAX_ITER, 30, 0.1));
         drawChessboardCorners(cvRgbImage, patternSize, cv::Mat(cvPoints), foundChessboard);
     }
 }
@@ -1322,7 +1330,7 @@ void KinectProjector::drawArrow(ofVec2f projectedPoint, ofVec2f v1)
     ofFill();
     ofPushMatrix();
     ofTranslate(projectedPoint);
-    ofRotate(angle);
+    ofRotateDeg(angle);
     ofSetColor(255,0,0,255);
     ofDrawLine(0, 0, length, 0);
     ofDrawLine(length, 0, length-7, 5);
@@ -1906,21 +1914,26 @@ bool KinectProjector::loadSettings(){
     ofXml xml;
     if (!xml.load(settingsFile))
         return false;
-    xml.setTo("KINECTSETTINGS");
-    kinectROI = xml.getValue<ofRectangle>("kinectROI");
-    basePlaneNormalBack = xml.getValue<ofVec3f>("basePlaneNormalBack");
+    auto root = xml.getChild("KINECTSETTINGS");
+    if (!root)
+        return false;
+    kinectROI = ofFromString<ofRectangle>(root.getChild("kinectROI").getValue());
+    basePlaneNormalBack = ofFromString<ofVec3f>(root.getChild("basePlaneNormalBack").getValue());
     basePlaneNormal = basePlaneNormalBack;
-    basePlaneOffsetBack = xml.getValue<ofVec3f>("basePlaneOffsetBack");
+    basePlaneOffsetBack = ofFromString<ofVec3f>(root.getChild("basePlaneOffsetBack").getValue());
     basePlaneOffset = basePlaneOffsetBack;
-    basePlaneEq = xml.getValue<ofVec4f>("basePlaneEq");
-    maxOffsetBack = xml.getValue<float>("maxOffsetBack");
+    basePlaneEq = ofFromString<ofVec4f>(root.getChild("basePlaneEq").getValue());
+    maxOffsetBack = root.getChild("maxOffsetBack").getFloatValue();
     maxOffset = maxOffsetBack;
-    spatialFiltering = xml.getValue<bool>("spatialFiltering");
-    followBigChanges = xml.getValue<bool>("followBigChanges");
-    numAveragingSlots = xml.getValue<int>("numAveragingSlots");
-	doInpainting = xml.getValue<bool>("OutlierInpainting", false);
-	doFullFrameFiltering = xml.getValue<bool>("FullFrameFiltering", false);
-	isInverted = xml.getValue<bool>("Inverted", false);
+    spatialFiltering = root.getChild("spatialFiltering").getBoolValue();
+    followBigChanges = root.getChild("followBigChanges").getBoolValue();
+    numAveragingSlots = root.getChild("numAveragingSlots").getIntValue();
+	auto inpNode = root.getChild("OutlierInpainting");
+	doInpainting = inpNode ? inpNode.getBoolValue() : false;
+	auto ffNode = root.getChild("FullFrameFiltering");
+	doFullFrameFiltering = ffNode ? ffNode.getBoolValue() : false;
+	auto invNode = root.getChild("Inverted");
+	isInverted = invNode ? invNode.getBoolValue() : false;
 	if (gui != nullptr) {
 		ofxDatGuiToggle* invToggle = gui->getToggle("Inverted");
 		if (invToggle != nullptr) {
@@ -1935,20 +1948,18 @@ bool KinectProjector::saveSettings()
     string settingsFile = "settings/kinectProjectorSettings.xml";
 
     ofXml xml;
-    xml.addChild("KINECTSETTINGS");
-    xml.setTo("KINECTSETTINGS");
-    xml.addValue("kinectROI", kinectROI);
-    xml.addValue("basePlaneNormalBack", basePlaneNormalBack);
-    xml.addValue("basePlaneOffsetBack", basePlaneOffsetBack);
-    xml.addValue("basePlaneEq", basePlaneEq);
-    xml.addValue("maxOffsetBack", maxOffsetBack);
-    xml.addValue("spatialFiltering", spatialFiltering);
-    xml.addValue("followBigChanges", followBigChanges);
-    xml.addValue("numAveragingSlots", numAveragingSlots);
-	xml.addValue("OutlierInpainting", doInpainting);
-	xml.addValue("FullFrameFiltering", doFullFrameFiltering);
-	xml.addValue("Inverted", isInverted);
-	xml.setToParent();
+    auto root = xml.appendChild("KINECTSETTINGS");
+    root.appendChild("kinectROI").set(ofToString(kinectROI));
+    root.appendChild("basePlaneNormalBack").set(ofToString(basePlaneNormalBack));
+    root.appendChild("basePlaneOffsetBack").set(ofToString(basePlaneOffsetBack));
+    root.appendChild("basePlaneEq").set(ofToString(basePlaneEq));
+    root.appendChild("maxOffsetBack").set(maxOffsetBack);
+    root.appendChild("spatialFiltering").set(spatialFiltering);
+    root.appendChild("followBigChanges").set(followBigChanges);
+    root.appendChild("numAveragingSlots").set(numAveragingSlots);
+	root.appendChild("OutlierInpainting").set(doInpainting);
+	root.appendChild("FullFrameFiltering").set(doFullFrameFiltering);
+	root.appendChild("Inverted").set(isInverted);
     return xml.save(settingsFile);
 }
 

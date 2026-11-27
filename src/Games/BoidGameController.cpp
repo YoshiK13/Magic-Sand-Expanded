@@ -737,7 +737,7 @@ void CBoidGameController::drawMotherFish()
 	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherFish.x + tailSize, motherFish.y));
 	if (isInverted())
 	{
-		ofRotate(180.0f);
+		ofRotateDeg(180.0f);
 	}
 
 	ofFill();
@@ -771,7 +771,7 @@ void CBoidGameController::drawMotherRabbit()
 	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherRabbit.x + 5 * sc, motherRabbit.y));
 	if (isInverted())
 	{
-		ofRotate(180.0f);
+		ofRotateDeg(180.0f);
 	}
 
 	ofFill();

@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #pragma once
 
 #include "ofMain.h"
+#include <algorithm>
 
 namespace ofxCSG
 {
@@ -401,7 +402,7 @@ namespace ofxCSG
         float det_y = xx*zz - xz*xz;
         float det_z = xx*yy - xy*xy;
         
-        float det_max = max(det_x, max(det_y, det_z));
+        float det_max = std::max(det_x, std::max(det_y, det_z));
         ofLogVerbose("GreatSand") << "det_max : " << det_max << endl;
         if(det_max == 0.0){
             ofLogVerbose("GreatSand") << "The points don't span a plane" << endl;

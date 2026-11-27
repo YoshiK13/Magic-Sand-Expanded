@@ -192,7 +192,7 @@ void SandSurfaceRenderer::setupMesh(){
         {
             ofPoint pt = ofPoint(x+kinectROI.x,y+kinectROI.y,0.0f)-ofPoint(0.5,0.5,0); // We move of a half pixel to center the color pixel (more beautiful)
             mesh.addVertex(pt); // make a new vertex
-            mesh.addTexCoord(pt);
+            mesh.addTexCoord(ofVec2f(pt.x, pt.y));
         }
     for(unsigned int y=0;y<meshheight-1;y++)
         for(unsigned int x=0;x<meshwidth-1;x++)
@@ -239,7 +239,7 @@ void SandSurfaceRenderer::drawMainWindow(float x, float y, float width, float he
     {
         ofPushMatrix();
         ofTranslate(x + width / 2.0f, y + height / 2.0f);
-        ofRotate(180.0f);
+        ofRotateDeg(180.0f);
         fboProjWindow.draw(-width / 2.0f, -height / 2.0f, width, height);
         ofPopMatrix();
     }
@@ -529,10 +529,12 @@ bool SandSurfaceRenderer::loadSettings(){
     ofXml xml;
     if (!xml.load(settingsFile))
         return false;
-    xml.setTo("SURFACERENDERERSETTINGS");
-    colorMapFile = xml.getValue<string>("colorMapFile");
-    drawContourLines = xml.getValue<bool>("drawContourLines");
-    contourLineDistance = xml.getValue<float>("contourLineDistance");
+    auto root = xml.getChild("SURFACERENDERERSETTINGS");
+    if (!root)
+        return false;
+    colorMapFile = root.getChild("colorMapFile").getValue();
+    drawContourLines = root.getChild("drawContourLines").getBoolValue();
+    contourLineDistance = root.getChild("contourLineDistance").getFloatValue();
     
     return true;
 }
@@ -541,12 +543,10 @@ bool SandSurfaceRenderer::saveSettings(){
     string settingsFile = "settings/sandSurfaceRendererSettings.xml";
 
     ofXml xml;
-    xml.addChild("SURFACERENDERERSETTINGS");
-    xml.setTo("SURFACERENDERERSETTINGS");
-    xml.addValue("colorMapFile", colorMapFile);
-    xml.addValue("drawContourLines", drawContourLines);
-    xml.addValue("contourLineDistance", contourLineDistance);
-    xml.setToParent();
+    auto root = xml.appendChild("SURFACERENDERERSETTINGS");
+    root.appendChild("colorMapFile").set(colorMapFile);
+    root.appendChild("drawContourLines").set(drawContourLines);
+    root.appendChild("contourLineDistance").set(contourLineDistance);
     return xml.save(settingsFile);
 }
 

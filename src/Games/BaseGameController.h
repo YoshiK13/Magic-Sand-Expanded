@@ -9,7 +9,7 @@ BaseGameController.h - Abstract base class for sandbox games & experiences
 
 class BaseGameController {
 public:
-    BaseGameController() : debugOn(false), projRes(0, 0), kinectRes(640, 480) {}
+    BaseGameController() : projRes(0, 0), kinectRes(640, 480), debugOn(false) {}
     virtual ~BaseGameController() {}
 
     // Lifecycle
@@ -32,7 +32,7 @@ public:
         ofPushMatrix();
         ofTranslate(x + w / 2.0f, y + h / 2.0f);
         if (isInverted()) {
-            ofRotate(180.0f);
+            ofRotateDeg(180.0f);
         }
         drawPreviewScene(-w / 2.0f, -h / 2.0f, w, h);
         ofPopMatrix();
@@ -50,7 +50,7 @@ public:
             if (isInverted()) {
                 ofPushMatrix();
                 ofTranslate(projRes.x, projRes.y);
-                ofRotate(180.0f);
+                ofRotateDeg(180.0f);
                 drawHUD();
                 ofPopMatrix();
             } else {

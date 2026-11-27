@@ -20,6 +20,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 ***********************************************************************/
 
 #include "vehicle.h"
+#include <algorithm>
 
 // Default value of static variable
 bool Vehicle::DrawFlipped = false;
@@ -230,7 +231,7 @@ void Vehicle::update(){
         angleChange += (angleChange > 180) ? -360 : (angleChange < -180) ? 360 : 0; // To take into account that the difference between -180 and 180 is 0 and not 360
         angleChange *= velocity.length();
         angleChange /= topSpeed;
-        angleChange = max(min(angleChange, maxRotation), -maxRotation);
+        angleChange = std::max(std::min(angleChange, maxRotation), -maxRotation);
         angle += angleChange;
     }
 }
@@ -511,9 +512,9 @@ void Fish::draw()
     ofPushMatrix();
     ofTranslate(projectorCoord);
 	if (DrawFlipped)
-		ofRotate(180+angle);
+		ofRotateDeg(180+angle);
 	else
-		ofRotate(angle);
+		ofRotateDeg(angle);
 
     // Compute tail angle
     float nv = 0.5;//velocity.lengthSquared()/10; // Tail movement amplitude
@@ -732,9 +733,9 @@ void Rabbit::draw()//, std::vector<ofVec2f> forces)
     ofPushMatrix();
     ofTranslate(projectorCoord);
 	if (DrawFlipped)
-		ofRotate(180 + angle);
+		ofRotateDeg(180 + angle);
 	else
-		ofRotate(angle);
+		ofRotateDeg(angle);
 
     // Rabbit scale
     float sc = 1;
@@ -1028,9 +1029,9 @@ void Shark::draw()
 	ofPushMatrix();
 	ofTranslate(projectorCoord);
 	if (DrawFlipped)
-		ofRotate(180 + angle);
+		ofRotateDeg(180 + angle);
 	else
-		ofRotate(angle);
+		ofRotateDeg(angle);
 
 	// Compute tail angle
 	float nv = 0.5;//velocity.lengthSquared()/10; // Tail movement amplitude

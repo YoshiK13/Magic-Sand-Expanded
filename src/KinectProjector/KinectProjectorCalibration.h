@@ -27,10 +27,10 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #ifndef __Magic_Sand__Calibration__
 #define __Magic_Sand__Calibration__
 
+#include <array>
 #include <iostream>
 #include "ofMain.h"
-#include "libs/dlib/matrix.h"
-#include "libs/dlib/matrix/matrix_qr.h"
+#include "ofxCv.h"
 
 
 class ofxKinectProjectorToolkit
@@ -52,10 +52,7 @@ public:
     bool isCalibrated() {return calibrated;}
     
 private:
-    
-    dlib::matrix<double, 0, 11> A;
-    dlib::matrix<double, 0, 1> y;
-    dlib::matrix<double, 11, 1> x;
+    std::array<double, 11> x{};
     
     ofMatrix4x4 projMatrice;
     

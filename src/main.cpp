@@ -22,8 +22,12 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "ofMain.h"
 #include "ofApp.h"
+#include <GLFW/glfw3.h>
+#include <algorithm>
+#include <cstring>
+#include <iostream>
 
-const std::string MagicSandVersion = "1.5.4.2";
+const std::string MagicSandVersion = "2.0.0-dev";
 
 bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 	int count;
@@ -35,8 +39,7 @@ bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 		const GLFWvidmode * desktopMode = glfwGetVideoMode(monitors[windowsNum]);
 		if (desktopMode == nullptr || desktopMode->width <= 0 || desktopMode->height <= 0) {
 			cout << "Monitor " << windowsNum << " video mode unavailable, using fallback 1600x800" << endl;
-			settings.width = 1600;
-			settings.height = 800;
+			settings.setSize(1600, 800);
 			settings.setPosition(ofVec2f(xM, yM));
 			return false;
 		}
@@ -47,14 +50,18 @@ bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 		if (windowsNum == 0)
 		{
 			// Make main window almost full screen - but just a bit of space around to be able to grab other windows
-			settings.width = std::max(1, (int)(desktopMode->width * 4.0 / 5.0));
-			settings.height = std::max(1, (int)(desktopMode->height * 4.0 / 5.0));
+			settings.setSize(
+				std::max(1, (int)(desktopMode->width * 4.0 / 5.0)),
+				std::max(1, (int)(desktopMode->height * 4.0 / 5.0))
+			);
 		}
 		else
 		{
 			// Projector window full screen
-			settings.width = std::max(1, desktopMode->width);
-			settings.height = std::max(1, desktopMode->height);
+			settings.setSize(
+				std::max(1, desktopMode->width),
+				std::max(1, desktopMode->height)
+			);
 		}
 
 		settings.setPosition(ofVec2f(xM, yM));
@@ -62,8 +69,7 @@ bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 		return true;
 	}
 	else {
-		settings.width = 1600; // Default settings
-		settings.height = 800;
+		settings.setSize(1600, 800); // Default settings
 		settings.setPosition(ofVec2f(0, 0));
 		return false;
 	}
@@ -71,25 +77,39 @@ bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 }
 
 //========================================================================
-int main() {
+int main(int argc, char* argv[]) {
+	bool useLegacyGL2 = false;
+	const char* envGlLegacy = getenv("MAGIC_SAND_GL_LEGACY");
+	if (envGlLegacy && strcmp(envGlLegacy, "1") == 0) {
+		useLegacyGL2 = true;
+	}
+	for (int i = 1; i < argc; ++i) {
+		if (strcmp(argv[i], "--gl2") == 0) {
+			useLegacyGL2 = true;
+		}
+	}
+
 	const char* envDataPath = getenv("OF_DATA_PATH");
 	if (envDataPath && envDataPath[0] != '\0') {
 		if (ofDirectory::doesDirectoryExist(envDataPath, false)) {
-			string p = ofFilePath::addTrailingSlash(envDataPath);
+			std::string p = ofFilePath::addTrailingSlash(envDataPath);
 			ofSetDataPathRoot(p);
-			cout << "[Magic-Sand] OF_DATA_PATH successfully configured: " << p << endl;
+			std::cout << "[Magic-Sand] OF_DATA_PATH successfully configured: " << p << std::endl;
 		} else {
-			cerr << "[Magic-Sand] Warning: OF_DATA_PATH is not an accessible directory: " << envDataPath << endl;
+			std::cerr << "[Magic-Sand] Warning: OF_DATA_PATH is not an accessible directory: " << envDataPath << std::endl;
 		}
 	}
 
 	ofGLFWWindowSettings settings;
-//	setFirstWindowDimensions(settings);
-	//settings.width = 1200;
- //	settings.height = 600;
-    settings.width = 1600; // Default settings
-    settings.height = 800;
-    settings.setPosition(ofVec2f(0, 0));
+	if (useLegacyGL2) {
+		settings.setGLVersion(2, 1);
+		ofLogNotice("MagicSand") << "Requesting OpenGL 2.1 compatibility renderer (--gl2)";
+	} else {
+		settings.setGLVersion(3, 2);
+		ofLogNotice("MagicSand") << "Requesting OpenGL 3.2 Core programmable renderer";
+	}
+	settings.setSize(1600, 800);
+	settings.setPosition(ofVec2f(0, 0));
 	settings.resizable = true;
 	settings.decorated = true;
 	settings.title = "Magic-Sand " + MagicSandVersion;
@@ -106,8 +126,8 @@ int main() {
 	                         << " | ProgrammableRenderer: " << (ofIsGLProgrammableRenderer() ? "yes" : "no");
     
 	setWindowDimensions(settings, 0);
-	mainWindow->setWindowPosition(ofGetScreenWidth() / 2 - settings.width / 2, ofGetScreenHeight() / 2 - settings.height / 2);
-    mainWindow->setWindowShape(settings.width, settings.height);
+	mainWindow->setWindowPosition(ofGetScreenWidth() / 2 - settings.getWidth() / 2, ofGetScreenHeight() / 2 - settings.getHeight() / 2);
+	mainWindow->setWindowShape(settings.getWidth(), settings.getHeight());
     
 	setWindowDimensions(settings, 1);
 	settings.resizable = false;
@@ -115,7 +135,7 @@ int main() {
 	settings.shareContextWith = mainWindow;
 	shared_ptr<ofAppBaseWindow> secondWindow = ofCreateWindow(settings);
 	secondWindow->setWindowPosition(settings.getPosition().x, settings.getPosition().y);
-	secondWindow->setWindowShape(settings.width, settings.height);
+	secondWindow->setWindowShape(settings.getWidth(), settings.getHeight());
 	secondWindow->setVerticalSync(false);
 
 	shared_ptr<ofApp> mainApp(new ofApp);
