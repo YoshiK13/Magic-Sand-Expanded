@@ -83,9 +83,9 @@ RUN sed -i 's/FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA/FREENECT_DEVICE_CAM
 # Download required addons for Magic Sand
 WORKDIR /opt/of/addons
 RUN git clone -b stable https://github.com/kylemcdonald/ofxCv.git && \
-    git clone https://github.com/braitsch/ofxParagraph.git && \
-    git clone https://github.com/thomwolf/ofxDatGui.git && \
-    git clone https://github.com/braitsch/ofxModal.git
+    git clone https://github.com/braitsch/ofxParagraph.git && git -C ofxParagraph checkout 41dbfd2e07e00e358629d470dd1b6f986dee2b70 && \
+    git clone https://github.com/thomwolf/ofxDatGui.git && git -C ofxDatGui checkout 0c2230afa68fe5dea822932f6b4c178778af9440 && \
+    git clone https://github.com/braitsch/ofxModal.git && git -C ofxModal checkout 71bfaa283407bbe58b921fd581d8665f21cf5eb8
 
 # Download linuxdeploy and appimagetool
 WORKDIR /opt/appimage

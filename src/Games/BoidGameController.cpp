@@ -875,11 +875,13 @@ void CBoidGameController::setupGui() {
 
 void CBoidGameController::UpdateGUI()
 {
+	if (!gui)
+		return;
 	gui->getSlider("# of fish")->setValue(fish.size());
 	gui->getSlider("# of rabbits")->setValue(rabbits.size());
 	gui->getSlider("# of sharks")->setValue(sharks.size());
-	gui->getToggle("Mother fish")->setEnabled(showMotherFish);
-	gui->getToggle("Mother rabbit")->setEnabled(showMotherRabbit);
+	gui->getToggle("Mother fish")->setChecked(showMotherFish);
+	gui->getToggle("Mother rabbit")->setChecked(showMotherRabbit);
 }
 
 bool CBoidGameController::isIdle()
@@ -894,10 +896,14 @@ void CBoidGameController::onButtonEvent(ofxDatGuiButtonEvent e) {
 		sharks.clear();
 		showMotherFish = false;
 		showMotherRabbit = false;
-		gui->getSlider("# of fish")->setValue(0);
-		gui->getSlider("# of rabbits")->setValue(0);
-		gui->getToggle("Mother fish")->setChecked(false);
-		gui->getToggle("Mother rabbit")->setChecked(false);
+		if (gui)
+		{
+			gui->getSlider("# of fish")->setValue(0);
+			gui->getSlider("# of rabbits")->setValue(0);
+			gui->getSlider("# of sharks")->setValue(0);
+			gui->getToggle("Mother fish")->setChecked(false);
+			gui->getToggle("Mother rabbit")->setChecked(false);
+		}
 	}
 	//else if (e.target->is("Start Sandimal game"))
 	//{

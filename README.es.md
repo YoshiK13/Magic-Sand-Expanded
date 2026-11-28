@@ -94,7 +94,7 @@ Funciona en una computadora conectada a un proyector convencional y un sensor Ki
 
 Históricamente, Magic Sand no contaba con binarios precompilados oficiales para Linux y únicamente ofrecía makefiles experimentales. En aquellas versiones iniciales, la gestión multimonitor en Linux presentaba problemas conocidos, obligando a muchos usuarios a ejecutar la aplicación utilizando únicamente el proyector sin pantalla secundaria de operador (proyectando la interfaz gráfica directamente sobre la arena).
 
-El repositorio actual incorpora un empaquetado moderno mediante formato **AppImage** autónomo que soluciona el renderizado en dos pantallas, la gestión de permisos del sensor y la persistencia de datos mutables.
+El repositorio actual incorpora un empaquetado moderno mediante formato **AppImage** autónomo (`./build_linux.sh`, compilado sobre openFrameworks 0.9.3 con addons fijados y `ofxCv -b stable`) que soluciona el renderizado en dos pantallas, la selección multi-GPU, la gestión de permisos del sensor y la persistencia de datos mutables.
 
 #### 1. Ejecución con AppImage Portátil:
 ```bash
@@ -102,8 +102,14 @@ chmod +x Magic-Sand-x86_64.AppImage
 ./Magic-Sand-x86_64.AppImage
 ```
 
-#### 2. Configuración Inicial del Sensor Kinect (Permisos y Búfer USB):
-El sensor Kinect v1 requiere reglas `udev` y una ampliación de memoria de búfer USB en el kernel (64 MB) para no saturar las transferencias isócronas de datos de profundidad y video:
+Opciones disponibles del lanzador:
+- `--gpu=auto|nvidia|mesa|software`: Selecciona el proveedor OpenGL/GLX activo o rasterizador por software de Mesa.
+- `--setup` / `--setup-kinect`: Instala/actualiza reglas `udev` de Kinect, bloqueo de `gspca_kinect` y búfer USB de 128 MB.
+- `--uninstall` / `--uninstall-kinect`: Elimina las reglas `udev` de Kinect y la configuración del búfer USB.
+- `--diagnostics`: Muestra información del sistema, GPU, sesión gráfica, estado USB/Kinect en sysfs/kernel (`usbfs_memory_mb`, `gspca_kinect`, `power/control`, `lsusb`) y verificación de librerías con `ldd`, y luego sale.
+
+#### 2. Configuración del Sensor Kinect, Blacklist y Búfer USB:
+El sensor Kinect v1 (Xbox 360 Modelo 1414 y K4W Modelo 1473) requiere reglas `udev`, bloqueo del módulo conflictivo `gspca_kinect`, ignorar sus subdispositivos de audio en PulseAudio/PipeWire/ModemManager (`PULSE_IGNORE`/`ACP_IGNORE`/`ID_MM_DEVICE_IGNORE`), desactivar la autosuspensión USB en la Kinect y hubs padres, y ampliar la memoria de búfer USB en el kernel (`usbfs_memory_mb`) a **128 MB** para evitar pérdida de fotogramas en el flujo dual de profundidad/RGB:
 ```bash
 # Configuración automática a través del parámetro de la AppImage:
 ./Magic-Sand-x86_64.AppImage --setup-kinect
@@ -116,20 +122,17 @@ sudo ./setup_kinect_linux.sh
 #### 3. Directorio de Datos Persistentes del Usuario:
 Debido a que el contenedor AppImage se monta en modo de solo lectura (SquashFS), Magic Sand sincroniza automáticamente las carpetas de configuración en una ruta mutable:
 - **Predeterminado:** `~/Magic-Sand/data/`
-- **Modo Portable:** Si existe una carpeta llamada `data` o `Magic-Sand-Data` junto al archivo `.AppImage`, se utilizará dicha carpeta local.
+- **Modo Portable:** Si existe una carpeta llamada `data` o `Magic-Sand-Data` junto al archivo `.AppImage` (o si defines `MAGIC_SAND_DATA` / `OF_DATA_PATH`), se utilizará dicha carpeta.
 
-Esto garantiza que las calibraciones (`calibration.xml`), archivos XML de configuración, mapas de color y récords de los juegos se guarden y mantengan intactos entre sesiones.
+Los recursos del motor (`shaders/`, `shadersGL2/`, `shadersGL3/`, `ofxbraitsch/`, `*.ttf`) se actualizan automáticamente al cambiar de versión de AppImage, mientras que tus calibraciones (`calibration.xml`), archivos XML de configuración, mapas de color y récords se conservan intactos.
 
-#### 4. Aviso de Compatibilidad Gráfica en Linux (NVIDIA / Intel / AMD):
+#### 4. Compatibilidad Gráfica en Linux (NVIDIA / Intel / AMD):
 - **Soportado y Recomendado:** Gráficos integrados **Intel** y tarjetas **AMD Radeon** con controladores libres de código abierto (**Mesa / Gallium**).
-- **Estado con NVIDIA (Experimental / No Garantizado):**
+- **Multi-GPU, NVIDIA y Mejoras de Estabilidad:**
+  - El AppImage purga las librerías GL/GLVND/DRM/X11/Wayland/libstdc++/libusb/libudev/libsystemd empaquetadas para usar las del anfitrión, desactiva `__GL_THREADED_OPTIMIZATIONS=0` por defecto, sincroniza FBOs entre contextos con `glFinish()`, renderiza la superficie mediante `ofVboMesh` e incluye el shim `libxwayland_fix.so` para sesiones Wayland/XWayland.
+  - Usa `--gpu=nvidia` en portátiles híbridos NVIDIA PRIME/Optimus, `--gpu=mesa` para forzar Mesa o `--gpu=software` para rasterización por software. Ejecuta `./Magic-Sand-x86_64.AppImage --diagnostics` para inspeccionar drivers o estado USB.
   > [!WARNING]
-  > Actualmente **NO se asegura ni se garantiza el correcto funcionamiento en sistemas Linux con tarjetas gráficas NVIDIA** (ni con controladores privativos oficiales ni en equipos portátiles con gráficos híbridos NVIDIA Optimus / PRIME).
-  >
-  > **Motivos técnicos conocidos:**
-  > 1. openFrameworks 0.9.3 y la librería GLFW 3.1 presentan incompatibilidades al inicializar o mantener el contexto OpenGL/GLX frente a ciertas versiones del controlador privativo de NVIDIA.
-  > 2. En escritorios modernos que utilizan **Wayland** (por defecto en Ubuntu, Fedora, etc.), los controladores de NVIDIA suelen generar fallos de protocolo bajo XWayland (aunque el AppImage incorpora un parche de intercepción en `libxwayland_fix.so` para prevenir bloqueos).
-  > 3. Aunque el lanzador integra variables experimentales de render offload (`__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia`), si experimentas pantallas en blanco, cierres inesperados (`Segmentation fault`) o caídas bruscas de fotogramas, se recomienda iniciar sesión en **X11 (Xorg)** o forzar la ejecución en una gráfica Intel o AMD.
+  > Al basarse esta rama en **openFrameworks 0.9.3 / GLFW 3.1**, ciertas combinaciones de controladores privativos NVIDIA o sesiones **Wayland** pueden presentar incompatibilidades GLX/XWayland. Si observas pantallas en blanco o inestabilidad gráfica, prueba `--gpu=nvidia`, inicia sesión en **X11 (Xorg)** o fuerza Mesa (`--gpu=mesa`).
 
 ---
 
@@ -147,10 +150,10 @@ Por defecto, la aplicación inicia en modo **configuración** (`setup`):
 Para establecer la correspondencia geométrica entre el sensor de profundidad 3D y la ventana 2D del proyector:
 
 1. **Alisa la arena** de la caja de la forma más uniforme y plana posible.
-2. Comprueba que ves la imagen de profundidad o color de la Kinect en la ventana principal (haz clic en **advanced | Display Kinect Depth View**).
-3. Presiona **Calibration | Manually Draw Sand Region**.
+2. Comprueba que ves la imagen de profundidad o color de la Kinect en la ventana principal (activa **Advanced | Display kinect depth view** o **Advanced | Display kinect color view**).
+3. Presiona **Calibration | Manually define sand region**.
 4. Delimita la región de la arena dibujando un rectángulo con el ratón sobre la vista de la Kinect en la ventana del operador.
-5. Presiona **Automatically Calibrate Kinect & Projector**: se proyectará secuencialmente una serie de tableros de ajedrez sobre la arena.
+5. Presiona **Calibration | Automatically calibrate kinect & projector**: se proyectará secuencialmente una serie de tableros de ajedrez sobre la arena.
 6. Cuando aparezca el aviso en pantalla, **cubre la caja de arena con un cartón o tabla plana de color claro** a una altura uniforme sobre la arena.
 7. Haz clic en **OK**: se proyectará otra serie de tableros de ajedrez sobre la tabla para calibrar el plano de elevación.
 
@@ -164,7 +167,7 @@ Si la calibración concluye con éxito, el panel de estado se actualizará indic
 - **Usar una cubierta perfectamente plana y mate:** Para la segunda fase de calibración, asegúrate de que el cartón o tabla sea totalmente plano y rígido (si se curva, el plano de altura quedará falseado). Además, utiliza una superficie con acabado **mate** (no brillante), ya que los materiales reflectantes causan rebotes que ciegan el sensor de profundidad infrarrojo de la Kinect.
 
 #### Modo de Depuración de Calibración:
-Si la calibración falla, activa la casilla **advanced | Dump Debug** y repite el proceso. Se guardarán imágenes de diagnóstico en la carpeta `data/DebugFiles/` para identificar puntos no detectados.
+Si la calibración falla, activa la casilla **Advanced | Dump Debug** y repite el proceso. Se guardarán imágenes de diagnóstico en `data/DebugFiles/` (que en Linux AppImage corresponde a `~/Magic-Sand/data/DebugFiles/` o `./data/DebugFiles/`).
 
 ---
 
@@ -175,7 +178,7 @@ En instalaciones físicas permanentes, ferias de ciencias o museos, por cuestion
 Si se utiliza ese montaje sin invertir, los textos proyectados, los marcadores numéricos y los animales aparecerán al revés, y los peces y conejos parecerán desplazarse hacia atrás.
 
 ### Cómo Activar el Modo Invertido:
-- **Desde la interfaz gráfica:** En el panel lateral izquierdo, despliega la carpeta **`advanced`** y activa la casilla **`Inverted`**.
+- **Desde la interfaz gráfica:** En el panel lateral izquierdo, despliega la carpeta **`Advanced`** y activa la casilla **`Inverted`**.
 - **Desde el archivo de configuración:** En `settings/kinectProjectorSettings.xml`, establece:
   ```xml
   <Inverted>1</Inverted>
@@ -195,17 +198,17 @@ Todas las funciones de juego, herramientas de diagnóstico y capturas pueden acc
 | Tecla | Modo / Contexto | Función y Descripción |
 | :---: | :--- | :--- |
 | <kbd>Espacio</kbd> | Modo `SETUP` | **Iniciar Aplicación:** Sale del modo de configuración y proyecta la topografía activa con curvas de nivel sobre la arena. |
-| <kbd>Espacio</kbd> | Modo `RUNNING` | **Modela una Isla:** Inicia el juego (si está inactivo), o avanza de fase / valida el contorno actual durante la partida. |
-| <kbd>f</kbd> o <kbd>r</kbd> | Modo `RUNNING` | **The Sandimals / Terminar:** Inicia el juego para 2 jugadores en nivel estándar, o finaliza la partida activa de modelado de islas. |
-| <kbd>1</kbd> | Modo `RUNNING` | Inicia *The Sandimals* en dificultad **Principiante Absoluto** (Nivel 0). |
-| <kbd>2</kbd> | Modo `RUNNING` | Inicia *The Sandimals* en dificultad **Novato** (Nivel 1). |
-| <kbd>3</kbd> | Modo `RUNNING` | Inicia *The Sandimals* en dificultad **Estándar** (Nivel 2). |
-| <kbd>4</kbd> | Modo `RUNNING` | Inicia *The Sandimals* en dificultad **Experto** (Nivel 3). |
-| <kbd>m</kbd> | Modo `RUNNING` | Inicia el juego cooperativo **Los animales y sus madres**. |
+| <kbd>Espacio</kbd> | Modo `RUNNING` | **Modela una Isla:** Inicia el juego (si está inactivo), o avanza de fase / valida el contorno actual durante la partida (si *The Sandimals* está inactivo). |
+| <kbd>f</kbd> o <kbd>r</kbd> | Modo `RUNNING` | **The Sandimals / Terminar:** Inicia o detiene *The Sandimals* (Estándar, Nivel 2), o finaliza la partida activa de *Modela una Isla*. |
+| <kbd>1</kbd> | Modo `RUNNING` | Inicia (o detiene, si está activo) *The Sandimals* en dificultad **Principiante Absoluto** (Nivel 0) cuando *Modela una Isla* está inactivo. |
+| <kbd>2</kbd> | Modo `RUNNING` | Inicia (o detiene, si está activo) *The Sandimals* en dificultad **Novato** (Nivel 1) cuando *Modela una Isla* está inactivo. |
+| <kbd>3</kbd> | Modo `RUNNING` | Inicia (o detiene, si está activo) *The Sandimals* en dificultad **Estándar** (Nivel 2) cuando *Modela una Isla* está inactivo. |
+| <kbd>4</kbd> | Modo `RUNNING` | Inicia (o detiene, si está activo) *The Sandimals* en dificultad **Experto** (Nivel 3) cuando *Modela una Isla* está inactivo. |
+| <kbd>m</kbd> | Modo `RUNNING` | Inicia el juego cooperativo **Los animales y sus madres** (cuando *Modela una Isla* está inactivo). |
 | <kbd>c</kbd> | Cualquier Modo | **Captura RGB:** Captura y guarda en disco una fotografía de la cámara a color de la Kinect. |
 | <kbd>d</kbd> | Cualquier Modo | **Captura de Profundidad:** Captura y guarda en disco la imagen filtrada del mapa de profundidad. |
-| <kbd>t</kbd> | Modo `RUNNING` | **Test en Tiempo Real:** Ejecuta pruebas de matching de contornos y puntos de referencia en vivo (`RealTimeTestMe`). |
-| <kbd>w</kbd> | Modo `RUNNING` | **Test de Depuración:** Ejecuta rutinas de prueba y depuración para el juego de mapas (`DebugTestMe`). |
+| <kbd>t</kbd> | Cualquier Modo | **Test en Tiempo Real:** Ejecuta pruebas de matching de contornos y puntos de referencia en vivo (`RealTimeTestMe`). |
+| <kbd>w</kbd> | Cualquier Modo | **Test de Depuración:** Ejecuta rutinas de prueba y depuración para el juego de mapas (`DebugTestMe`). |
 
 ---
 
@@ -223,11 +226,8 @@ El objetivo es modelar con arena una isla que coincida con la forma de una isla 
 - Modela una isla grande en el centro de la caja (tienes 30 segundos). **No** debe tocar los bordes del arenero.
 - La aplicación verificará si detectó una isla válida. Si no es así, te pedirá intentarlo nuevamente.
 - Se anunciará el nombre de una isla (ej. *Australia*) y se proyectará su silueta de referencia.
-- Pasados 30 segundos, el software comparará el contorno de tu isla de arena con la máscara real y te mostrará una puntuación intermedia.
-- Dispones de 1 minuto adicional para ajustar las costas y corregir la forma.
-- Se mostrará un segundo resultado intermedio.
-- Dispones de 30 segundos finales para dar el último toque.
-- Se calcula la puntuación final y se compara contra la tabla de récords.
+- Dispones de **3 minutos (180 segundos)** para esculpir y perfeccionar las costas de la isla; en cualquier momento puedes presionar <kbd>Espacio</kbd> para ejecutar una evaluación intermedia y consultar tu similitud actual.
+- Al finalizar el tiempo, se calcula la puntuación final y se compara contra la tabla de récords.
 
 *Este juego fue presentado en eventos educativos en la isla danesa de Bornholm, tal como puede verse en este [video demostrativo](https://www.youtube.com/watch?v=dDMrxtH1hyU).*  
 *(Desarrollado principalmente por Rasmus R. Paulsen).*
@@ -254,7 +254,7 @@ El juego integrará automáticamente la nueva isla en la rotación aleatoria.
 ### 2. The Sandimals (Juego Competitivo para 2 Jugadores)
 
 En este juego, la caja de arena se divide en dos mitades. Cada jugador solo tiene permitido mover la arena de su lado:
-- **Objetivo:** Recolectar la mayor cantidad de **comida** y **pieles** posibles durante **5 minutos**.
+- **Objetivo:** Recolectar la mayor cantidad de **comida** y **pieles** posibles durante **3 minutos (180 segundos)**.
 - **Pieles:** Se consiguen teniendo conejos habitando en la tierra de tu lado. A más conejos, más pieles por segundo.
 - **Comida:** Se consigue teniendo peces nadando en el agua de tu lado. A más peces y más grandes, más comida por segundo.
 
@@ -264,7 +264,7 @@ Inicia la partida con <kbd>f</kbd> o <kbd>r</kbd> (modo Estándar), o presiona <
 
 #### Comportamiento de los Peces:
 - Cuerpo gris claro.
-- Cantidad fija (10, 20 o 30 según la dificultad).
+- Cantidad fija (**5, 15, 30 o 50** según los niveles de dificultad 0–3).
 - Su velocidad depende de su tamaño; se desplazan en cardúmenes.
 - Huyen de los tiburones (su centro se vuelve **rojo** al escapar).
 - Tienen tiempo de vida limitado (su centro se torna **gris** cuando van a morir).
@@ -273,7 +273,7 @@ Inicia la partida con <kbd>f</kbd> o <kbd>r</kbd> (modo Estándar), o presiona <
 - Si quedan varados en tierra seca, buscan pendientes hacia abajo para regresar al agua.
 
 #### Comportamiento de los Tiburones:
-- Cuerpo blanco; siempre hay exactamente 2 tiburones en la caja.
+- Cuerpo blanco; **0, 1 o 2** tiburones según el nivel de dificultad 0–3 (`0` en Principiante, `1` en Novato y `2` en Estándar/Experto).
 - Se mueven despacio y tienen el vientre **blanco** cuando están satisfechos.
 - Su vientre se vuelve **negro** cuando tienen hambre.
 - Su vientre se vuelve **rojo** cuando entran en cacería activa (se mueven muy rápido).
@@ -282,7 +282,7 @@ Inicia la partida con <kbd>f</kbd> o <kbd>r</kbd> (modo Estándar), o presiona <
 - Si quedan varados en tierra firme, descienden buscando agua.
 
 #### Comportamiento de los Conejos:
-- Cantidad fija (4, 6 o 10 según la dificultad).
+- Cantidad fija (**1, 3, 6 o 10** según los niveles de dificultad 0–3).
 - Se desplazan y se detienen sobre la tierra seca.
 
 *Consejo Interactivo:* Los jugadores pueden juntar las manos en forma de cuenco para recoger y transportar peces y tiburones a través del arenero.  
@@ -326,13 +326,13 @@ Un flujo típico de una aplicación en openFrameworks se estructura de la siguie
 ```cpp
 std::shared_ptr<ofAppBaseWindow> projWindow;
 std::shared_ptr<KinectProjector> kinectProjector;
-SandSurfaceRenderer* sandSurfaceRenderer;
+std::unique_ptr<SandSurfaceRenderer> sandSurfaceRenderer;
 
 void ofApp::setup() {
     kinectProjector = std::make_shared<KinectProjector>(projWindow);
     kinectProjector->setup(true);
 
-    sandSurfaceRenderer = new SandSurfaceRenderer(kinectProjector, projWindow);
+    sandSurfaceRenderer = std::make_unique<SandSurfaceRenderer>(kinectProjector, projWindow);
     sandSurfaceRenderer->setup(true);
 }
 
@@ -342,12 +342,11 @@ void ofApp::update() {
 }
 
 void ofApp::drawProjWindow(ofEventArgs &args) {
-    kinectProjector->drawProjectorWindow();
-    
-    if (!kinectProjector->isCalibrating()) {
+    if (kinectProjector->GetApplicationState() != KinectProjector::APPLICATION_STATE_CALIBRATING) {
         sandSurfaceRenderer->drawProjectorWindow();
         fboVehicles.draw(0, 0);
     }
+    kinectProjector->drawProjectorWindow();
 }
 ```
 
@@ -385,17 +384,16 @@ ofVec2f gradientAtKinectCoord(float x, float y); // Pendiente/gradiente de la ar
 
 #### 3. Funciones de Estado y Getters
 ```cpp
-bool isCalibrating();
+Application_state GetApplicationState(); // IDLE, SETUP, CALIBRATING, RUNNING
 bool isCalibrated();
 bool isImageStabilized();
 bool isBasePlaneUpdated();
-bool isROIUpdated();
 bool isCalibrationUpdated();
 
 ofRectangle getKinectROI();
 ofVec2f getKinectRes();
 ofVec3f getBasePlaneNormal();
-float getBasePlaneOffset();
+ofVec3f getBasePlaneOffset();
 ```
 
 ---
@@ -423,11 +421,11 @@ Este proyecto se distribuye bajo la licencia **GNU General Public License v2.0 (
 
 ## Registro de Cambios (Changelog)
 
-### Mejoras Modernas de Linux y Portabilidad
-- Generación de AppImage x86_64 portable compatible con glibc 2.23 o superior.
-- Script automatizado `setup_kinect_linux.sh` para configuración no invasiva de reglas udev y memoria de búfer USB (64 MB).
-- Shim `libxwayland_fix.so` para evitar cierres inesperados de GLFW 3.1 en entornos Wayland.
-- Soporte para carpetas de configuración mutables (`~/Magic-Sand/data/` y `./data/` local).
+### Mejoras Modernas de Linux, Multi-GPU y Correcciones QA
+- Generación de AppImage x86_64 portable (`build_linux.sh`) compatible con glibc 2.23+, addons comunitarios fijados (`ofxParagraph`, `ofxDatGui`, `ofxModal` y `ofxCv -b stable`), purga de librerías GL/GLVND/X11/Wayland/libstdc++/libusb/libudev/libsystemd del anfitrión, opciones `--gpu=auto|nvidia|mesa|software`, `--diagnostics` y actualización automática de shaders/temas/fuentes.
+- Script automatizado `setup_kinect_linux.sh` con reglas `udev` (`PULSE_IGNORE`/`ACP_IGNORE`/`ID_MM_DEVICE_IGNORE` para audio de Kinect), bloqueo de `gspca_kinect`, desactivación de autosuspensión en hubs USB padres y búfer kernel persistente de **128 MB** (`usbfs_memory_mb`).
+- Estabilidad gráfica en dos ventanas y resistencia USB/Kinect: renderizado con `ofVboMesh`, sincronización FBO mediante `glFinish()`, `__GL_THREADED_OPTIMIZATIONS=0` por defecto, shim `libxwayland_fix.so` para XWayland, watchdog de bloqueo USB / eliminación de spin-loop / publicación atómica de `storedframes` en `KinectGrabber`, y correcciones de destructor/GUI/calibración/juegos en `MapGameController`, `BoidGameController`, `SandSurfaceRenderer` y `KinectProjector`.
+- Soporte para carpetas de configuración mutables (`~/Magic-Sand/data/` y modos portables `./data/` o `./Magic-Sand-Data/`).
 - Parche en `ofxKinect` para compatibilidad exclusiva con subdispositivo de cámara en Kinect for Windows v1 (Modelo 1473).
 - Soporte para orientación física invertida (`Inverted` mode) en instalaciones con proyector posterior.
 

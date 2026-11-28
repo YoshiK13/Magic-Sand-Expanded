@@ -94,7 +94,7 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
 
 Historically, Magic Sand had no official pre-built Linux binaries and only provided experimental makefiles. In early builds, multiple display management under Linux presented issues, often requiring users to run solely on the projector without a secondary operator screen (displaying the GUI directly onto the sand).
 
-The current repository provides modern packaging via a standalone **AppImage** that addresses dual-window rendering, user permissions, and persistent data storage.
+The current repository provides modern packaging via a standalone **AppImage** (`./build_linux.sh`, built on openFrameworks 0.9.3 with pinned community addons and `ofxCv -b stable`) that addresses dual-window rendering, multi-GPU selection, user permissions, and persistent data storage.
 
 #### 1. Running via Standalone AppImage:
 ```bash
@@ -102,8 +102,14 @@ chmod +x Magic-Sand-x86_64.AppImage
 ./Magic-Sand-x86_64.AppImage
 ```
 
-#### 2. Kinect Driver & Kernel USB Buffer Configuration:
-Kinect v1 requires system udev rules and an expanded USB memory buffer (64 MB) in the kernel to prevent frame drops in dual depth/RGB streaming:
+Available launcher options:
+- `--gpu=auto|nvidia|mesa|software`: Select active OpenGL/GLX provider or Mesa software rasterizer.
+- `--setup` / `--setup-kinect`: Configure Kinect udev rules, `gspca_kinect` blacklist, and 128 MB USB kernel buffer.
+- `--uninstall` / `--uninstall-kinect`: Remove Kinect udev rules and USB kernel buffer config.
+- `--diagnostics`: Print system GPU, display session, USB/Kinect sysfs/kernel state (`usbfs_memory_mb`, `gspca_kinect`, `power/control`, `lsusb`), and `ldd` shared library checks, then exit.
+
+#### 2. Kinect Driver, Blacklist & Kernel USB Buffer Configuration:
+Kinect v1 (Xbox 360 Model 1414 & K4W Model 1473) requires udev rules, blacklisting the conflicting `gspca_kinect` kernel module, ignoring Kinect audio endpoints in PulseAudio/PipeWire/ModemManager (`PULSE_IGNORE`/`ACP_IGNORE`/`ID_MM_DEVICE_IGNORE`), disabling USB autosuspend on the Kinect and ancestor hubs, and an expanded **128 MB** USB kernel memory buffer (`usbfs_memory_mb`) to prevent frame drops in dual depth/RGB streaming:
 ```bash
 # Automated setup through AppImage argument:
 ./Magic-Sand-x86_64.AppImage --setup-kinect
@@ -116,20 +122,17 @@ sudo ./setup_kinect_linux.sh
 #### 3. Mutable User Data Persistence:
 Because AppImage mounts a read-only filesystem (SquashFS), configuration files are automatically managed in a writable location:
 - **Default:** `~/Magic-Sand/data/`
-- **Portable Mode:** If a folder named `data` or `Magic-Sand-Data` is located next to the AppImage file, that directory is used instead.
+- **Portable Mode:** If a folder named `data` or `Magic-Sand-Data` is located next to the AppImage file (or set via `MAGIC_SAND_DATA` / `OF_DATA_PATH`), that directory is used instead.
 
-All calibration files (`calibration.xml`), projector settings, custom colormaps, and high scores are preserved across sessions.
+Engine assets (`shaders/`, `shadersGL2/`, `shadersGL3/`, `ofxbraitsch/`, `*.ttf`) are automatically refreshed on AppImage updates, while all calibration files (`calibration.xml`), projector settings, custom colormaps, and high scores are preserved across sessions.
 
-#### 4. Linux Graphics Compatibility Notice (NVIDIA / Intel / AMD):
+#### 4. Linux Graphics Compatibility (NVIDIA / Intel / AMD):
 - **Supported & Recommended:** **Intel Integrated Graphics** and **AMD Radeon** cards using open-source **Mesa / Gallium** drivers.
-- **NVIDIA Status (Experimental / Not Guaranteed):**
+- **Multi-GPU, NVIDIA & Stability Hardening:**
+  - The AppImage purges host GL/GLVND/DRM/X11/Wayland/libstdc++/libusb/libudev/libsystemd libraries so host drivers are used directly, defaults `__GL_THREADED_OPTIMIZATIONS=0`, synchronizes cross-context FBO rendering via `glFinish()`, renders the sand surface via `ofVboMesh`, and includes `libxwayland_fix.so` for Wayland/XWayland sessions.
+  - Use `--gpu=nvidia` on PRIME/Optimus systems, `--gpu=mesa` to force Mesa, or `--gpu=software` for software fallback. Run `./Magic-Sand-x86_64.AppImage --diagnostics` when inspecting drivers or USB status.
   > [!WARNING]
-  > At this time, **stable operation on Linux systems using NVIDIA graphics cards is NOT guaranteed** (neither with proprietary drivers nor on dual-GPU laptops using NVIDIA Optimus / PRIME offload).
-  >
-  > **Known technical constraints:**
-  > 1. openFrameworks 0.9.3 and GLFW 3.1 may fail to initialize or retain OpenGL/GLX contexts with proprietary NVIDIA driver versions.
-  > 2. On modern Linux desktop sessions running **Wayland**, NVIDIA drivers frequently trigger protocol errors under XWayland (though an integrated `libxwayland_fix.so` shim is included to mitigate common crashes).
-  > 3. Although experimental PRIME render offload parameters (`__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia`) are included in the launcher, if you experience black windows, segmentation faults, or severe frame drops, we recommend switching your desktop session to **X11 (Xorg)** or forcing execution on an Intel/AMD GPU.
+  > Because this branch runs on legacy **openFrameworks 0.9.3 / GLFW 3.1**, some proprietary NVIDIA driver and Wayland combinations may still encounter GLX/XWayland edge cases. If you observe black windows or driver instability, try `--gpu=nvidia`, switch your desktop session to **X11 (Xorg)**, or force Intel/AMD Mesa (`--gpu=mesa`).
 
 ---
 
@@ -147,10 +150,10 @@ By default, the software starts in a **setup** mode:
 To calibrate the geometric correspondence between the Kinect 3D depth sensor and the 2D projector window:
 
 1. **Flatten the sand** in the sandbox as evenly as possible.
-2. Verify that you see either the depth image or the color image from the Kinect in the main UI (click **advanced | Display Kinect Depth View**).
-3. Press **Calibration | Manually Draw Sand Region**.
+2. Verify that you see either the depth image or the color image from the Kinect in the main UI (toggle **Advanced | Display kinect depth view** or **Advanced | Display kinect color view**).
+3. Press **Calibration | Manually define sand region**.
 4. Define the sand region by clicking and dragging a rectangle with the mouse over the Kinect Depth or Color view in the operator window.
-5. Press **Automatically Calibrate Kinect & Projector**: a series of Chessboard patterns will now be projected sequentially onto the sand.
+5. Press **Calibration | Automatically calibrate kinect & projector**: a series of Chessboard patterns will now be projected sequentially onto the sand.
 6. When prompted on screen, **cover the sandbox with a light piece of cardboard or similar flat board** at an elevated level.
 7. Click **OK**: another series of Chessboard patterns will be projected onto the board surface to establish the 3D elevation plane.
 
@@ -164,7 +167,7 @@ If the calibration is successful, the status window will update indicating that 
 - **Use a perfectly flat, matte cover:** For the second calibration stage, ensure the board or cardboard is completely flat. If it bends or flexes, height calibration will be skewed. Furthermore, use a **matte** surface (non-glossy), as glossy materials cause specular reflection that blinds the Kinect infrared depth sensor.
 
 #### Debug Mode for Calibration:
-If calibration does not succeed, enable **advanced | Dump Debug** and run the calibration procedure again. Debug image files and logs will be written to the `data/DebugFiles/` folder to help diagnose point detection issues.
+If calibration does not succeed, enable **Advanced | Dump Debug** and run the calibration procedure again. Debug image files and logs will be written to `data/DebugFiles/` (which resolves to `~/Magic-Sand/data/DebugFiles/` or portable `./data/DebugFiles/` on Linux AppImage).
 
 ---
 
@@ -175,7 +178,7 @@ In many permanent installations, museums, or exhibitions, physical constraints r
 When mounted in this orientation, without adjustment, projected text, HUD countdowns, and animal models would appear upside-down, and simulated creatures would appear to move backwards.
 
 ### Enabling Inverted Mode:
-- **Via User Interface:** In the operator window on the left, expand the **`advanced`** folder and check the **`Inverted`** toggle.
+- **Via User Interface:** In the operator window on the left, expand the **`Advanced`** folder and check the **`Inverted`** toggle.
 - **Via Configuration File:** In `settings/kinectProjectorSettings.xml`, set:
   ```xml
   <Inverted>1</Inverted>
@@ -195,17 +198,17 @@ All interactive game modes, debugging routines, and snapshot tools can be trigge
 | Key | Mode / Context | Function / Description |
 | :---: | :--- | :--- |
 | <kbd>Space</kbd> | `SETUP` Mode | **Start Application:** Exits setup mode and starts active topographic contour projection on the sand. |
-| <kbd>Space</kbd> | `RUNNING` Mode | **Shape an Island:** Starts the island game (if idle), or advances stages / submits current shape during play. |
-| <kbd>f</kbd> or <kbd>r</kbd> | `RUNNING` Mode | **The Sandimals / Stop Game:** Starts the 2-player Sandimals game (Standard mode), or terminates the active island game. |
-| <kbd>1</kbd> | `RUNNING` Mode | Starts *The Sandimals* in **Absolute Beginner** mode (Level 0). |
-| <kbd>2</kbd> | `RUNNING` Mode | Starts *The Sandimals* in **Novice** mode (Level 1). |
-| <kbd>3</kbd> | `RUNNING` Mode | Starts *The Sandimals* in **Standard** mode (Level 2). |
-| <kbd>4</kbd> | `RUNNING` Mode | Starts *The Sandimals* in **Expert** mode (Level 3). |
-| <kbd>m</kbd> | `RUNNING` Mode | Starts the **Animals and their Mothers** cooperative pathfinding game. |
+| <kbd>Space</kbd> | `RUNNING` Mode | **Shape an Island:** Starts the island game (if idle), or advances stages / submits current shape during play (when *The Sandimals* is idle). |
+| <kbd>f</kbd> or <kbd>r</kbd> | `RUNNING` Mode | **The Sandimals / Stop Game:** Starts or stops *The Sandimals* (Standard mode, Level 2), or terminates the active *Shape an Island* game. |
+| <kbd>1</kbd> | `RUNNING` Mode | Starts (or stops, if active) *The Sandimals* in **Absolute Beginner** mode (Level 0) when *Shape an Island* is idle. |
+| <kbd>2</kbd> | `RUNNING` Mode | Starts (or stops, if active) *The Sandimals* in **Novice** mode (Level 1) when *Shape an Island* is idle. |
+| <kbd>3</kbd> | `RUNNING` Mode | Starts (or stops, if active) *The Sandimals* in **Standard** mode (Level 2) when *Shape an Island* is idle. |
+| <kbd>4</kbd> | `RUNNING` Mode | Starts (or stops, if active) *The Sandimals* in **Expert** mode (Level 3) when *Shape an Island* is idle. |
+| <kbd>m</kbd> | `RUNNING` Mode | Starts the **Animals and their Mothers** cooperative pathfinding game (when *Shape an Island* is idle). |
 | <kbd>c</kbd> | Any State | **Color Snapshot:** Captures and saves the current Kinect RGB camera frame to disk. |
 | <kbd>d</kbd> | Any State | **Depth Snapshot:** Captures and saves the current filtered Kinect depth frame to disk. |
-| <kbd>t</kbd> | `RUNNING` Mode | **Real-Time Test:** Launches real-time contour and landmark matching evaluation (`RealTimeTestMe`). |
-| <kbd>w</kbd> | `RUNNING` Mode | **Debug Test:** Runs offline contour and landmark matching test routines (`DebugTestMe`). |
+| <kbd>t</kbd> | Any State | **Real-Time Test:** Launches real-time contour and landmark matching evaluation (`RealTimeTestMe`). |
+| <kbd>w</kbd> | Any State | **Debug Test:** Runs offline contour and landmark matching test routines (`DebugTestMe`). |
 
 ---
 
@@ -223,11 +226,8 @@ The goal is to shape a sand island that matches a randomly assigned target islan
 - Shape a large island in the middle of the sandbox (you have 30 seconds). It must **not** touch the edges of the box.
 - The software checks if an island was detected. If not, you are prompted to try again.
 - An island name is announced (e.g., *Australia*), displaying a reference preview.
-- After 30 seconds, the software matches your sand island contour against the target ground truth and displays an intermediate similarity score.
-- You have 1 minute to reshape and refine your island's coastline.
-- Another intermediate score is shown.
-- You have a final 30 seconds to finalize your island.
-- A final score is computed and compared against the high score table.
+- You have **3 minutes (180 seconds)** to sculpt and refine your island's coastline; at any moment you can press <kbd>Space</kbd> to run an intermediate contour match and check your current similarity score.
+- When time runs out, a final score is computed and compared against the high score table.
 
 *This game was featured at an educational event on the Danish Island of Bornholm, as seen in this [demonstration video](https://www.youtube.com/watch?v=dDMrxtH1hyU).*  
 *(Developed primarily by Rasmus R. Paulsen).*
@@ -254,7 +254,7 @@ The game will automatically load and include the new island in its random rotati
 ### 2. The Sandimals (2-Player Competitive Game)
 
 In this game, the sandbox is divided into two halves. Each player is only allowed to move sand on their own half:
-- **Objective:** Collect as much **food** and as many **skins** as possible within **5 minutes**.
+- **Objective:** Collect as much **food** and as many **skins** as possible within **3 minutes (180 seconds)**.
 - **Skins:** Earned by having rabbits living on your side of the land. More rabbits yield more skins per second.
 - **Food:** Earned by having fish swimming in water on your side. Larger fish yield more food per second.
 
@@ -264,7 +264,7 @@ Start the game with <kbd>f</kbd> or <kbd>r</kbd> (Standard difficulty), or press
 
 #### Fish Behavior:
 - Light gray body.
-- Fixed count (10, 20, or 30 depending on difficulty).
+- Fixed count (**5, 15, 30, or 50** depending on difficulty levels 0–3).
 - Swim speed depends on their size; they travel in flocks.
 - Flee from predators (their center turns **red** when fleeing).
 - Finite lifespan (their center turns **gray** when near death).
@@ -273,7 +273,7 @@ Start the game with <kbd>f</kbd> or <kbd>r</kbd> (Standard difficulty), or press
 - If stranded on dry land, they wiggle downhill searching for water.
 
 #### Shark Behavior:
-- White body; exactly 2 sharks exist in the sandbox.
+- White body; **0, 1, or 2** sharks depending on difficulty levels 0–3 (`0` at Beginner, `1` at Novice, `2` at Standard/Expert).
 - Move slowly with a **white** belly when well-fed.
 - Belly turns **black** when hungry.
 - Belly turns **red** when actively hunting (swimming rapidly).
@@ -282,7 +282,7 @@ Start the game with <kbd>f</kbd> or <kbd>r</kbd> (Standard difficulty), or press
 - If stranded on land, they seek downwards towards water.
 
 #### Rabbit Behavior:
-- Fixed count (4, 6, or 10 depending on level).
+- Fixed count (**1, 3, 6, or 10** depending on difficulty levels 0–3).
 - Hop and stop across dry land.
 
 *Interactive Tip:* Players can gently cup their hands like a bowl to pick up and move fish and sharks across the sandbox.  
@@ -326,13 +326,13 @@ In an openFrameworks application, setup and render loops are connected as follow
 ```cpp
 std::shared_ptr<ofAppBaseWindow> projWindow;
 std::shared_ptr<KinectProjector> kinectProjector;
-SandSurfaceRenderer* sandSurfaceRenderer;
+std::unique_ptr<SandSurfaceRenderer> sandSurfaceRenderer;
 
 void ofApp::setup() {
     kinectProjector = std::make_shared<KinectProjector>(projWindow);
     kinectProjector->setup(true);
 
-    sandSurfaceRenderer = new SandSurfaceRenderer(kinectProjector, projWindow);
+    sandSurfaceRenderer = std::make_unique<SandSurfaceRenderer>(kinectProjector, projWindow);
     sandSurfaceRenderer->setup(true);
 }
 
@@ -342,12 +342,11 @@ void ofApp::update() {
 }
 
 void ofApp::drawProjWindow(ofEventArgs &args) {
-    kinectProjector->drawProjectorWindow();
-    
-    if (!kinectProjector->isCalibrating()) {
+    if (kinectProjector->GetApplicationState() != KinectProjector::APPLICATION_STATE_CALIBRATING) {
         sandSurfaceRenderer->drawProjectorWindow();
         fboVehicles.draw(0, 0);
     }
+    kinectProjector->drawProjectorWindow();
 }
 ```
 
@@ -385,17 +384,16 @@ ofVec2f gradientAtKinectCoord(float x, float y); // Slope of the sand surface
 
 #### 3. State & Getter Functions
 ```cpp
-bool isCalibrating();
+Application_state GetApplicationState(); // IDLE, SETUP, CALIBRATING, RUNNING
 bool isCalibrated();
 bool isImageStabilized();
 bool isBasePlaneUpdated();
-bool isROIUpdated();
 bool isCalibrationUpdated();
 
 ofRectangle getKinectROI();
 ofVec2f getKinectRes();
 ofVec3f getBasePlaneNormal();
-float getBasePlaneOffset();
+ofVec3f getBasePlaneOffset();
 ```
 
 ---
@@ -423,11 +421,11 @@ This project is licensed under the **GNU General Public License v2.0 (GPL-2.0)**
 
 ## Changelog
 
-### Modern Linux & Portability Enhancements
-- Added standalone x86_64 AppImage build pipeline with glibc 2.23+ backwards compatibility.
-- Added automated `setup_kinect_linux.sh` configuring non-invasive udev rules and persistent 64 MB USB kernel buffer memory.
-- Added `libxwayland_fix.so` shim to prevent GLFW 3.1 crashes on Wayland desktop environments.
-- Added support for mutable user configuration directories (`~/Magic-Sand/data/` and local `./data/`).
+### Modern Linux, Multi-GPU & QA Remediation
+- Added standalone x86_64 AppImage build pipeline (`build_linux.sh`) with glibc 2.23+ compatibility, pinned community addons (`ofxParagraph`, `ofxDatGui`, `ofxModal` + `ofxCv -b stable`), host GL/GLVND/X11/Wayland/libstdc++/libusb/libudev/libsystemd library purge, `--gpu=auto|nvidia|mesa|software` selection, `--diagnostics`, and automatic shader/theme/font asset syncing.
+- Added automated `setup_kinect_linux.sh` configuring udev rules (`PULSE_IGNORE`/`ACP_IGNORE`/`ID_MM_DEVICE_IGNORE` for Kinect audio), `gspca_kinect` kernel blacklist, ancestor USB hub autosuspend disable, and persistent **128 MB** USB kernel buffer (`usbfs_memory_mb`).
+- Hardened dual-window rendering and Kinect/USB resilience: added `ofVboMesh` surface rendering, `glFinish()` cross-context FBO synchronization, `__GL_THREADED_OPTIMIZATIONS=0` default, `libxwayland_fix.so` XWayland shim, `KinectGrabber` USB stall watchdog / spin-loop elimination / atomic `storedframes` channel publish ordering, and clean destructor/GUI/calibration/game fixes across `MapGameController`, `BoidGameController`, `SandSurfaceRenderer`, and `KinectProjector`.
+- Added support for mutable user configuration directories (`~/Magic-Sand/data/` and portable `./data/` or `./Magic-Sand-Data/`).
 - Added hardware detection for Kinect for Windows v1 (Model 1473) opening `FREENECT_DEVICE_CAMERA` subdevice.
 - Added inverted projection orientation support (`Inverted` mode) for rear-mounted physical sandbox installations.
 

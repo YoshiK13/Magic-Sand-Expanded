@@ -29,6 +29,7 @@ KinectGrabber::KinectGrabber()
 bufferInitiated(false),
 firstImageReady(false),
 storedframes(0),
+pendingThreadActions(0),
 kinectOpened(false),
 kinectStalled(false),
 colorEnabled(true),
@@ -192,12 +193,16 @@ void KinectGrabber::threadedFunction() {
     bool gotFirstFrameAfterOpen = false;
 
 	while(isThreadRunning()) {
+        std::vector<std::function<void(KinectGrabber&)>> pendingActions;
         {
             std::lock_guard<std::mutex> lock(actionsLock);
-            for(auto & action : this->actions) {
+            pendingActions.swap(this->actions);
+        }
+        if (!pendingActions.empty()) {
+            for (auto & action : pendingActions) {
                 action(*this);
             }
-            this->actions.clear();
+            pendingThreadActions.fetch_sub(static_cast<int>(pendingActions.size()));
         }
 
         const float now = ofGetElapsedTimef();
@@ -239,13 +244,15 @@ void KinectGrabber::threadedFunction() {
 
             if (storedframes.load() == 0)
             {
-                // Send explicit copies so internal buffers remain allocated and valid
-                filtered.send(filteredframe);
+                // Claim the frame slot and publish auxiliary channels before filtered,
+                // because the main thread consumes filtered first and then clears storedframes.
+                storedframes.store(1);
                 gradient.send(gradField);
                 if (needColor) {
                     colored.send(kinectColorImage.getPixels());
                 }
-                storedframes.fetch_add(1);
+                // Send explicit copy last so dependent channels are already queued.
+                filtered.send(filteredframe);
             }
         } else {
             // Watchdog: allow extra startup time for K4W 1473 firmware upload, then recover on stalls
@@ -275,6 +282,7 @@ void KinectGrabber::threadedFunction() {
 
 void KinectGrabber::performInThread(std::function<void(KinectGrabber&)> action) {
     std::lock_guard<std::mutex> lock(actionsLock);
+    pendingThreadActions.fetch_add(1);
     this->actions.push_back(action);
 }
 

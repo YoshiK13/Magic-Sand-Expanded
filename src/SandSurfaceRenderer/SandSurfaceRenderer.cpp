@@ -42,6 +42,7 @@ selectedColor(0){
 }
 
 SandSurfaceRenderer::~SandSurfaceRenderer(){
+    ofRemoveListener(ofEvents().exit, this, &SandSurfaceRenderer::exit);
     delete gui;
     delete gui2;
     delete gui3;

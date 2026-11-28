@@ -64,7 +64,7 @@ public:
     }
     
     bool isImageStabilized(){
-        return firstImageReady.load();
+        return firstImageReady.load() && pendingThreadActions.load() == 0;
     }
 
     bool isKinectOpened() const {
@@ -153,6 +153,7 @@ private:
     // Thread lambda functions (actions)
 	std::vector<std::function<void(KinectGrabber&)> > actions;
 	std::mutex actionsLock;
+	std::atomic<int> pendingThreadActions;
     
     // Kinect parameters
 	std::atomic<bool> kinectOpened;

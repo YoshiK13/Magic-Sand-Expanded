@@ -1002,7 +1002,11 @@ bool CMapGameController::ConnectedComponentAnalysis()
 	}
 
 	double BLOBArea = cv::sum(maxBLOBImage)[0] / 255.0;
-	double MaxPossible = kinectROI.width * kinectROI.height;
+	double MaxPossible = static_cast<double>(safeROI.width) * static_cast<double>(safeROI.height);
+	if (MaxPossible <= 0.0)
+	{
+		return false;
+	}
 	double occupPercent = BLOBArea / MaxPossible;
 	if (occupPercent < 0.05)
 	{
@@ -1309,14 +1313,13 @@ bool CMapGameController::SafeReadBinaryImage(cv::Mat &img, const std::string &fn
 
 void CMapGameController::CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, cv::Mat& MatchImage, double &DSC)
 {
+	const bool writeMatch = !MatchImage.empty() && MatchImage.rows == I.rows && MatchImage.cols == I.cols && MatchImage.type() == CV_8UC3;
 	int dX = (Xi - T.cols / 2);
 	int dY = (Yi - T.rows / 2);
 
 	// Run through template
 
 	int match = 0;
-	int Inm = 0;
-	int Tnm = 0;
 	int NI = 0;
 	int NT = 0;
 	for (int i = 0; i < T.rows; ++i)
@@ -1324,17 +1327,16 @@ void CMapGameController::CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, c
 		int Ii = i + dY;
 		if (Ii >= 0 && Ii < I.rows)
 		{
-			uchar *pI = I.ptr<uchar>(Ii);
-			uchar *pT = T.ptr<uchar>(i);
+			const uchar *pI = I.ptr<uchar>(Ii);
+			const uchar *pT = T.ptr<uchar>(i);
+			cv::Vec3b *pMatch = writeMatch ? MatchImage.ptr<cv::Vec3b>(Ii) : nullptr;
 			for (int j = 0; j < T.cols; ++j)
 			{
 				int Ij = j + dX;
 				if (Ij >= 0 && Ij < I.cols)
 				{
-					cv::Vec3b &MarkPixel = MatchImage.at<cv::Vec3b>(Ii, Ij);
-
-					bool Ion = pI[Ij] > 0;
-					bool Ton = pT[j] > 0;
+					const bool Ion = pI[Ij] > 0;
+					const bool Ton = pT[j] > 0;
 
 					if (Ion)
 						NI++;
@@ -1344,26 +1346,22 @@ void CMapGameController::CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, c
 					if (Ion && Ton)
 					{
 						match++;
-						MarkPixel = cv::Vec3b(0, 255, 0);
+						if (writeMatch)
+							pMatch[Ij] = cv::Vec3b(0, 255, 0);
 					}
-
-					if (Ion && !Ton)
+					else if (writeMatch && Ion && !Ton)
 					{
-						Inm++;
-						MarkPixel = cv::Vec3b(128, 0, 0);
+						pMatch[Ij] = cv::Vec3b(128, 0, 0);
 					}
-
-					if (!Ion && Ton)
+					else if (writeMatch && !Ion && Ton)
 					{
-						Tnm++;
-						MarkPixel = cv::Vec3b(0, 0, 128);
+						pMatch[Ij] = cv::Vec3b(0, 0, 128);
 					}
-
 				}
 			}
 		}
 	}
-	DSC = 2 * (double)match / (NI + NT);
+	DSC = (NI + NT > 0) ? (2.0 * static_cast<double>(match) / (NI + NT)) : 0.0;
 }
 
 
@@ -1381,8 +1379,8 @@ bool CMapGameController::MatchMap()
 	std::string referenceImage = DataBaseDir + "ReferenceData/" + RefMap + ".png";
 	std::string ScaledTransRef = debugBaseDir + RefMap + "_GT_scaled_trans.png";
 	std::string BestMatchOut = debugBaseDir + "BestMatchImage.png";
-	std::string LMsinOrgDepthOut = ofToDataPath(debugBaseDir + "LMsinRawDepthImage.txt");
-	std::string LMsinRefOut = ofToDataPath(debugBaseDir + "LMsinReferenceImage.txt");
+	std::string LMsinOrgDepthOut = ofToDataPath(debugBaseDir + "LMsinRawDepthImage.txt", true);
+	std::string LMsinRefOut = ofToDataPath(debugBaseDir + "LMsinReferenceImage.txt", true);
 
 	cv::Mat fMap;
 	if (BinaryLandImage.width == 0)
@@ -1405,11 +1403,25 @@ bool CMapGameController::MatchMap()
 	double AfMap = cv::sum(fMap)[0] / 255.0;
 	double ArefMap = cv::sum(refMap)[0] / 255.0;
 
+	if (AfMap <= 0.0 || ArefMap <= 0.0)
+	{
+		ofLogWarning("CMapGameController") << "MatchMap(): empty island or reference map";
+		return false;
+	}
+
 	std::cout << "Area found " << AfMap << " ref " << ArefMap << std::endl;
 	double factor = sqrt(AfMap / ArefMap);
+	if (!std::isfinite(factor) || factor <= 0.0)
+	{
+		return false;
+	}
 
 	cv::Mat ScaledI;
 	cv::resize(refMap, ScaledI, cv::Size(), factor, factor, cv::INTER_AREA);
+	if (ScaledI.empty())
+	{
+		return false;
+	}
 //	cv::imwrite(ScaledRef, ScaledI);
 
 	// Apply scaling transformation to LM
@@ -1462,14 +1474,14 @@ bool CMapGameController::MatchMap()
 	MinSearchAngle = -180.0;
 	MaxSearchAngle = 180.0;
 
-	const cv::Point center(Itrans.cols / 2, Itrans.rows / 2);
-	cv::Mat Irot = cv::Mat::zeros(Itrans.rows, Itrans.cols, Itrans.type());
-	cv::Mat emptyMatch;
-
 	// Coarse 5-degree sweep across 360 degrees, then 1-degree refinement around best angle
+	cv::Mat emptyMatch;
+	cv::Mat Irot(Itrans.rows, Itrans.cols, Itrans.type());
+	const cv::Point2f center(Itrans.cols / 2.0f, Itrans.rows / 2.0f);
+
 	double bestCoarseDSC = -1.0;
 	double bestCoarseAngle = 0.0;
-	for (double angle = MinSearchAngle; angle <= MaxSearchAngle; angle += 5.0)
+	for (double angle = MinSearchAngle; angle < MaxSearchAngle; angle += 5.0)
 	{
 		cv::Mat rotMat = cv::getRotationMatrix2D(center, angle, 1.0);
 		cv::warpAffine(Itrans, Irot, rotMat, Irot.size());

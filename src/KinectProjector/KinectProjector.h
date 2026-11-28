@@ -283,6 +283,7 @@ private:
     bool basePlaneUpdated;
     bool imageStabilized;
     bool waitingForFlattenSand;
+    bool waitingForHighPlaneConfirm;
     bool drawKinectView;
 	bool drawKinectColorView;
     Calibration_state calibrationState;
