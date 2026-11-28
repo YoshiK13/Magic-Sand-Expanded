@@ -60,12 +60,12 @@ void main()
     float depth = depth1 * depthTransformation.x + depthTransformation.y;
 
     pos.z = depth;
-    pos.w = 1;
+    pos.w = 1.0;
     
     /* Transform the vertex from depth image space to world space: */
     vec4 vertexCc = kinectWorldMatrix * pos;  // Transposed multiplication (Row-major order VS col major order
     vec4 vertexCcx = vertexCc * depth;
-    vertexCcx.w = 1;
+    vertexCcx.w = 1.0;
     
     /* Transform elevation to height color map texture coordinate: */
     float elevation = dot(basePlaneEq,vertexCcx);///vertexCc.w;
@@ -73,10 +73,11 @@ void main()
     
     /* Transform vertex to proj coordinates: */
     vec4 screenPos = kinectProjMatrix * vertexCcx;
-    vec4 projectedPoint = screenPos / screenPos.z;
+    float invZ = (abs(screenPos.z) > 1e-6) ? (1.0 / screenPos.z) : 0.0;
+    vec4 projectedPoint = screenPos * invZ;
 
-    projectedPoint.z = 0;
-    projectedPoint.w = 1;
+    projectedPoint.z = 0.0;
+    projectedPoint.w = 1.0;
     
 	gl_Position = modelViewProjectionMatrix * projectedPoint;
 }

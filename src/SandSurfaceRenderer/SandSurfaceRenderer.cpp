@@ -111,10 +111,15 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
     elevationMax = -heightMap.getScalarRangeMax();
     
     // Calculate the  height map elevation scaling and offset coefficients
-	heightMapScale = (heightMap.getNumEntries()-1)/((elevationMax-elevationMin));
+    float elevRange = elevationMax - elevationMin;
+    if (std::abs(elevRange) < 1e-6f) {
+        elevRange = -1.0f;
+    }
+	heightMapScale = (heightMap.getNumEntries()-1)/elevRange;
 	heightMapOffset = 0.5/heightMap.getNumEntries()-heightMapScale*elevationMin;
     
     // Calculate the contourline fbo scaling and offset coefficients
+    contourLineDistance = std::max(0.5f, contourLineDistance);
 	contourLineFboScale = elevationMin-elevationMax;
 	contourLineFboOffset = elevationMax;
     contourLineFactor = contourLineFboScale/contourLineDistance;

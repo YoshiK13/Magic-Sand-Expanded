@@ -78,8 +78,8 @@ void ofApp::update() {
 	mapGameController.update();
 	boidGameController.update();
 
-	// Ensure FBO writes in mainWindow context are flushed before secondWindow reads shared textures
-	glFlush();
+	// Ensure FBO writes in mainWindow context are visible before secondWindow reads shared textures
+	glFinish();
 }
 
 

@@ -106,15 +106,51 @@ set -e
 
 export OF_ROOT=/opt/of
 
+# Restore host ownership of generated artifacts on exit so local Git/editor saves never fail
+fix_ownership() {
+    if [ -n "$HOST_UID" ] && [ -n "$HOST_GID" ]; then
+        chown -R "${HOST_UID}:${HOST_GID}" \
+            /workspace/obj \
+            /workspace/AppDir \
+            /workspace/bin/Magic-Sand \
+            /workspace/bin/libfmod* \
+            /workspace/bin/libs \
+            /workspace/Magic-Sand-x86_64.AppImage 2>/dev/null || true
+    fi
+}
+trap fix_ownership EXIT INT TERM
+
 # Clean objects from previous compilations
 rm -rf obj
 
 # Ensure ofxKinect camera-only patch and libfreenect kernel driver auto-detach are applied
 sed -i 's/FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA/FREENECT_DEVICE_CAMERA/g' /opt/of/addons/ofxKinect/src/ofxKinect.cpp
 LIBFREENECT_USB="/opt/of/addons/ofxKinect/libs/libfreenect/src/usb_libusb10.c"
-if [ -f "$LIBFREENECT_USB" ] && grep -q "libusb_claim_interface(audioHandle, 0)" "$LIBFREENECT_USB" && ! grep -q "libusb_set_auto_detach_kernel_driver(audioHandle, 1)" "$LIBFREENECT_USB"; then
-    sed -i 's/libusb_claim_interface(audioHandle, 0)/libusb_set_auto_detach_kernel_driver(audioHandle, 1); libusb_claim_interface(audioHandle, 0)/g' "$LIBFREENECT_USB"
-    echo "Patched libfreenect usb_libusb10.c (auto_detach_kernel_driver)"
+if [ -f "$LIBFREENECT_USB" ]; then
+    python3 - "$LIBFREENECT_USB" << 'PYEOF'
+import re, sys
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8", errors="replace") as f:
+    lines = f.readlines()
+pattern = re.compile(r'^([ \t]*)(\w+\s*=\s*)libusb_claim_interface\(([^,]+),\s*0\);')
+out = []
+patched = 0
+for line in lines:
+    m = pattern.match(line)
+    if m:
+        indent, _, handle = m.group(1), m.group(2), m.group(3).strip()
+        prev_context = "".join(out[-4:])
+        if ("libusb_set_auto_detach_kernel_driver(" + handle + ", 1)") not in prev_context:
+            out.append("#ifdef __linux__\n")
+            out.append(indent + "libusb_set_auto_detach_kernel_driver(" + handle + ", 1);\n")
+            out.append("#endif\n")
+            patched += 1
+    out.append(line)
+if patched > 0:
+    with open(path, "w", encoding="utf-8") as f:
+        f.writelines(out)
+    print("[OK] libfreenect usb_libusb10.c patched (auto_detach_kernel_driver on {} interface claim(s))".format(patched))
+PYEOF
 fi
 
 echo "Compiling Magic-Sand..."
@@ -222,6 +258,7 @@ rm -f AppDir/usr/lib/libxkbcommon*
 # --- C++ / GCC runtime (NEVER bundle — avoids GLIBCXX mismatch with host Mesa LLVM / NVIDIA) ---
 rm -f AppDir/usr/lib/libstdc++.so*
 rm -f AppDir/usr/lib/libgcc_s.so*
+rm -f AppDir/usr/lib/libgomp.so*
 
 # --- Core glibc runtime (NEVER bundle) ---
 rm -f AppDir/usr/lib/libc.so*
@@ -232,16 +269,16 @@ rm -f AppDir/usr/lib/librt.so* AppDir/usr/lib/librt-*.so
 rm -f AppDir/usr/lib/libm.so*
 rm -f AppDir/usr/lib/ld-linux*
 
-echo "✓ System library purge complete."
+echo "[OK] System library purge complete."
 
 # 6c. Automated post-purge audit
-FORBIDDEN_LIBS=$(find AppDir/usr/lib -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' | grep -E '^(libGL\.|libGLX|libEGL|libOpenGL|libglapi|libGLdispatch|libdrm|libgbm|libvulkan|libX11|libxcb|libXext|libXrandr|libXi\.|libXcursor|libXinerama|libXxf86vm|libXfixes|libXdamage|libXcomposite|libXrender|libXau|libXdmcp|libxshmfence|libwayland|libxkbcommon|libstdc\+\+\.|libgcc_s\.|libusb|libudev|libsystemd)' || true)
+FORBIDDEN_LIBS=$(find AppDir/usr/lib -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' | grep -E '^(libGL\.|libGLX|libEGL|libOpenGL|libglapi|libGLdispatch|libdrm|libgbm|libvulkan|libX11|libxcb|libXext|libXrandr|libXi\.|libXcursor|libXinerama|libXxf86vm|libXfixes|libXdamage|libXcomposite|libXrender|libXau|libXdmcp|libxshmfence|libwayland|libxkbcommon|libstdc\+\+\.|libgcc_s\.|libgomp\.|libusb|libudev|libsystemd)' || true)
 if [ -n "$FORBIDDEN_LIBS" ]; then
     echo "ERROR: Forbidden host libraries still present in AppDir/usr/lib:"
     echo "$FORBIDDEN_LIBS"
     exit 1
 fi
-echo "✓ Post-purge AppDir library audit passed."
+echo "[OK] Post-purge AppDir library audit passed."
 
 # 7. Compile compatibility shim for Wayland / XWayland
 echo "Compiling XWayland compatibility shim..."
@@ -362,6 +399,9 @@ case "$GPU_MODE" in
         ;;
 esac
 
+# Disable NVIDIA threaded OpenGL optimizations by default for dual-window shared-context stability
+export __GL_THREADED_OPTIMIZATIONS="${__GL_THREADED_OPTIMIZATIONS:-0}"
+
 if [ "$RUN_DIAGNOSTICS" = true ]; then
     echo "=========================================================="
     echo " Magic Sand Diagnostics"
@@ -392,6 +432,11 @@ if [ "$RUN_DIAGNOSTICS" = true ]; then
         echo "--- lsusb -t (USB topology) ---"
         lsusb -t 2>/dev/null || true
     fi
+    echo "--- libusb-1.0 / libgomp host availability ---"
+    if command -v ldconfig >/dev/null 2>&1; then
+        ldconfig -p 2>/dev/null | grep "libusb-1.0.so.0" || echo "[WARN] libusb-1.0.so.0 not found in ldconfig cache (install libusb-1.0-0 / libusb)"
+        ldconfig -p 2>/dev/null | grep "libgomp.so.1" || echo "[WARN] libgomp.so.1 not found in ldconfig cache (install libgomp1 / gcc-libs)"
+    fi
     echo "--- Bundled vs Host Shared Library Resolution (ldd) ---"
     LDD_OUT=$(LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$HERE/usr/bin/Magic-Sand" 2>&1 || true)
     echo "$LDD_OUT"
@@ -399,7 +444,7 @@ if [ "$RUN_DIAGNOSTICS" = true ]; then
         echo "WARNING: Missing shared libraries detected above!"
         exit 1
     fi
-    echo "✓ All shared libraries resolved cleanly."
+    echo "[OK] All shared libraries resolved cleanly."
     exit 0
 fi
 
@@ -627,7 +672,7 @@ echo "Packaging AppImage with appimagetool..."
 export APPIMAGE_EXTRACT_AND_RUN=1
 /opt/appimage/appimagetool-x86_64.AppImage AppDir Magic-Sand-x86_64.AppImage
 [ ! "Magic-Sand-x86_64.AppImage" -ef "/workspace/Magic-Sand-x86_64.AppImage" ] && mv Magic-Sand-x86_64.AppImage /workspace/ || true
-chmod 777 /workspace/Magic-Sand-x86_64.AppImage
+chmod 755 /workspace/Magic-Sand-x86_64.AppImage
 
 echo "==> AppImage created successfully."
 DOCKER_EOF
@@ -641,7 +686,7 @@ else
 fi
 
 echo "==> [4/4] Running compilation and packaging inside Docker container..."
-docker run --rm -v "$(pwd):/workspace" --privileged magic-sand-appimage-builder
+docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -v "$(pwd):/workspace" --privileged magic-sand-appimage-builder
 
 echo "=============================================================================="
 echo " Build completed successfully!"

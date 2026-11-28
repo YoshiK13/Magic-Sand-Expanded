@@ -58,7 +58,8 @@ bool ColorMap::updateColormap() {
         if(r<numEntries)
         {
             /* Interpolate linearly: */
-            float w=float((val-heightMapKeys[l].height)/(heightMapKeys[r].height-heightMapKeys[l].height));
+            double denom = heightMapKeys[r].height - heightMapKeys[l].height;
+            float w = (denom > 0.0) ? float((val - heightMapKeys[l].height) / denom) : 0.0f;
             ofColor tempcol = heightMapKeys[l].color*(1.0f-w)+heightMapKeys[r].color*w;
             entries.setColor(i,0,tempcol);
         }

@@ -206,15 +206,15 @@ void KinectProjector::updateStatusGUI()
 	if (!StatusGUI)
 		return;
 
-	if (!kinectOpened)
-	{
-		StatusGUI->getLabel("Kinect Status")->setLabel("Kinect not found");
-		StatusGUI->getLabel("Kinect Status")->setLabelColor(ofColor(255, 0, 0));
-	}
-	else if (kinectStalled)
+	if (kinectStalled)
 	{
 		StatusGUI->getLabel("Kinect Status")->setLabel("Kinect stalled (retrying USB)");
 		StatusGUI->getLabel("Kinect Status")->setLabelColor(ofColor(255, 165, 0));
+	}
+	else if (!kinectOpened)
+	{
+		StatusGUI->getLabel("Kinect Status")->setLabel("Kinect not found");
+		StatusGUI->getLabel("Kinect Status")->setLabelColor(ofColor(255, 0, 0));
 	}
 	else
 	{
@@ -326,6 +326,8 @@ void KinectProjector::update()
 		if (StatusGUI)
 			StatusGUI->update();
 	}
+
+	kinectgrabber.setColorEnabled(applicationState != APPLICATION_STATE_RUNNING || drawKinectColorView);
 
     // Get images from kinect grabber
     ofFloatPixels filteredframe;
