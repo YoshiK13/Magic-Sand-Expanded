@@ -31,6 +31,7 @@ firstImageReady(false),
 storedframes(0),
 kinectOpened(false),
 kinectStalled(false),
+colorEnabled(true),
 width(640),
 height(480),
 minX(0),
@@ -85,7 +86,7 @@ bool KinectGrabber::setup(){
 	doInPaint = false;
 	doFullFrameFiltering = false;
 
-	kinect.init();
+	kinect.init(false, true, false);
 	kinect.setRegistration(true); // To have correspondance between RGB and depth images
 	kinect.setUseTexture(false);
 	width = static_cast<unsigned int>(std::max(1, static_cast<int>(kinect.getWidth())));
@@ -96,6 +97,24 @@ bool KinectGrabber::setup(){
     kinectColorImage.allocate(width, height);
     kinectColorImage.setUseTexture(false);
 	return openKinect();
+}
+
+void KinectGrabber::reinitKinect() {
+	kinect.close();
+	kinect.clear();
+	kinect.init(false, true, false);
+	kinect.setRegistration(true);
+	kinect.setUseTexture(false);
+}
+
+void KinectGrabber::drainChannels() {
+	ofFloatPixels tmpFiltered;
+	while (filtered.tryReceive(tmpFiltered)) {}
+	ofPixels tmpColored;
+	while (colored.tryReceive(tmpColored)) {}
+	std::vector<ofVec2f> tmpGrad;
+	while (gradient.tryReceive(tmpGrad)) {}
+	storedframes.store(0);
 }
 
 bool KinectGrabber::openKinect() {
@@ -137,6 +156,7 @@ void KinectGrabber::setupFramefilter(int sgradFieldresolution, float newMaxOffse
 }
 
 void KinectGrabber::initiateBuffers(void){
+	drainChannels();
 	filteredframe.set(0);
 
     const size_t totalPixels = static_cast<size_t>(height) * static_cast<size_t>(width);
@@ -168,6 +188,8 @@ void KinectGrabber::resetBuffers(void){
 void KinectGrabber::threadedFunction() {
     float lastOpenTry = ofGetElapsedTimef();
     float lastFrameTime = ofGetElapsedTimef();
+    float retryInterval = 3.0f;
+    bool gotFirstFrameAfterOpen = false;
 
 	while(isThreadRunning()) {
         {
@@ -180,12 +202,17 @@ void KinectGrabber::threadedFunction() {
 
         const float now = ofGetElapsedTimef();
         if (!kinectOpened.load()) {
-            if (now - lastOpenTry >= 3.0f) {
+            if (now - lastOpenTry >= retryInterval) {
                 lastOpenTry = now;
+                reinitKinect();
                 if (openKinect()) {
                     ofLogNotice("KinectGrabber") << "Kinect device opened successfully inside grabber thread.";
+                    retryInterval = 3.0f;
+                    gotFirstFrameAfterOpen = false;
                     lastFrameTime = now;
                     resetBuffers();
+                } else {
+                    retryInterval = std::min(8.0f, retryInterval + 1.5f);
                 }
             }
             ofSleepMillis(50);
@@ -194,30 +221,45 @@ void KinectGrabber::threadedFunction() {
         
         kinect.update();
         if(kinect.isFrameNew()){
+            gotFirstFrameAfterOpen = true;
             lastFrameTime = now;
             kinectStalled.store(false);
-            kinectDepthImage = kinect.getRawDepthPixels();
+            {
+                std::lock_guard<std::mutex> lock(rawDepthLock);
+                kinectDepthImage = kinect.getRawDepthPixels();
+            }
             filter();
             filteredframe.setImageType(OF_IMAGE_GRAYSCALE);
             updateGradientField();
-			kinectColorImage.setFromPixels(kinect.getPixels());
+
+            const bool needColor = colorEnabled.load();
+            if (needColor) {
+                kinectColorImage.setFromPixels(kinect.getPixels());
+            }
 
             if (storedframes.load() == 0)
             {
                 // Send explicit copies so internal buffers remain allocated and valid
                 filtered.send(filteredframe);
                 gradient.send(gradField);
-                colored.send(kinectColorImage.getPixels());
+                if (needColor) {
+                    colored.send(kinectColorImage.getPixels());
+                }
                 storedframes.fetch_add(1);
             }
         } else {
-            // Watchdog: recover if Kinect stops delivering frames (>5s) e.g. USB reset/suspend
-            if (now - lastFrameTime > 5.0f) {
-                ofLogWarning("KinectGrabber") << "Kinect stream stalled (>5s without frames). Closing device for automatic recovery...";
-                kinect.close();
+            // Watchdog: allow extra startup time for K4W 1473 firmware upload, then recover on stalls
+            const float stallTimeout = gotFirstFrameAfterOpen ? 5.0f : 12.0f;
+            if (now - lastFrameTime > stallTimeout) {
+                ofLogWarning("KinectGrabber") << "Kinect stream stalled (>" << stallTimeout
+                                              << "s without frames). Reinitializing USB device for recovery...";
+                reinitKinect();
+                drainChannels();
                 kinectOpened.store(false);
                 kinectStalled.store(true);
+                gotFirstFrameAfterOpen = false;
                 lastOpenTry = now;
+                retryInterval = 3.0f;
             } else {
                 // Prevent 100% CPU spin-loop competing with libfreenect USB transfers
                 ofSleepMillis(2);
@@ -303,6 +345,7 @@ void KinectGrabber::filter()
 				if(newVal > maxOffset)//we are under the ceiling plane
                 {
                     *averagingBufferPtr = newVal; // Store the value
+                    bool didBigChangeReset = false;
                     if (followBigChange && statBufferPtr[0] > 0){ // Follow big changes
                         float oldFiltered = statBufferPtr[1]/statBufferPtr[0]; // Compare newVal with average
                         if(oldFiltered-newVal >= bigChange || newVal-oldFiltered >= bigChange)
@@ -312,22 +355,26 @@ void KinectGrabber::filter()
                                 aaveragingBufferPtr = averagingBuffer.data() + static_cast<size_t>(i)*height*width + y*width +x;
                                 *aaveragingBufferPtr = newVal;
                             }
-                            statBufferPtr[0] = numAveragingSlots; //Update statistics
+                            statBufferPtr[0] = static_cast<float>(numAveragingSlots); //Update statistics
                             statBufferPtr[1] = newVal*numAveragingSlots;
                             statBufferPtr[2] = newVal*newVal*numAveragingSlots;
+                            didBigChangeReset = true;
                         }
                     }
-                    /* Update the pixel's statistics: */
-                    ++statBufferPtr[0]; // Number of valid samples
-                    statBufferPtr[1] += newVal; // Sum of valid samples
-                    statBufferPtr[2] += newVal*newVal; // Sum of squares of valid samples
-                    
-                    /* Check if the previous value in the averaging buffer was not initiated */
-                    if(oldVal != initialValue)
+                    if (!didBigChangeReset)
                     {
-                        --statBufferPtr[0]; // Number of valid samples
-                        statBufferPtr[1] -= oldVal; // Sum of valid samples
-                        statBufferPtr[2] -= oldVal * oldVal; // Sum of squares of valid samples
+                        /* Update the pixel's statistics: */
+                        ++statBufferPtr[0]; // Number of valid samples
+                        statBufferPtr[1] += newVal; // Sum of valid samples
+                        statBufferPtr[2] += newVal*newVal; // Sum of squares of valid samples
+                        
+                        /* Check if the previous value in the averaging buffer was not initiated */
+                        if(oldVal != initialValue)
+                        {
+                            --statBufferPtr[0]; // Number of valid samples
+                            statBufferPtr[1] -= oldVal; // Sum of valid samples
+                            statBufferPtr[2] -= oldVal * oldVal; // Sum of squares of valid samples
+                        }
                     }
                 }
                 // Check if the pixel is "stable": */

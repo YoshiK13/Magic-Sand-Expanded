@@ -75,7 +75,9 @@ Funciona en una computadora conectada a un proyector convencional y un sensor Ki
 #### Compilación desde Código Fuente:
 1. Instala **openFrameworks 0.12.1** para Visual Studio y clona los addons requeridos (`ofxCv`, `ofxParagraph`, `ofxDatGui`, `ofxModal`) en `OF_ROOT/addons/`.
 2. Ejecuta el script de parches PowerShell (`patches/patch_addons_of012.ps1`) para aplicar las correcciones de C++17 / OpenCV 4 / Kinect K4W en `OF_ROOT/addons/`.
-3. Abre la solución [Magic-Sand.sln](Magic-Sand.sln) con **Visual Studio 2022** (toolset `v143`, C++17) o regenera los archivos con Project Generator de openFrameworks.
+3. Abre la solución [Magic-Sand.sln](Magic-Sand.sln) con **Visual Studio 2022** (plataforma **x64**, toolset `v143`, C++17; `Win32` no está soportado en openFrameworks 0.12.1) o regenera los archivos con Project Generator de openFrameworks.
+
+*Nota sobre Persistencia de Datos:* Si Magic Sand se instala en una ruta de solo lectura (como `Archivos de Programa` / `Program Files`), los archivos de calibración y ajustes mutables se redirigen automáticamente a `%APPDATA%\Magic-Sand\data\`.
 
 ---
 
@@ -86,8 +88,10 @@ Funciona en una computadora conectada a un proyector convencional y un sensor Ki
 2. Conecta el sensor Kinect (con su adaptador de 12V a la pared) y el proyector.
 3. Ejecuta la aplicación `Magic Sand.app`.
 
+*Nota sobre Persistencia de Datos:* Si el directorio `data/` dentro del paquete `.app` es de solo lectura (por ejemplo en `/Applications` o bajo App Translocation), los ajustes y calibraciones mutables se almacenan automáticamente en `~/Library/Application Support/Magic-Sand/data/`.
+
 #### Compilación desde Código Fuente:
-- Ejecuta `patches/patch_addons_of012.sh <OF_ROOT>/addons` y abre [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) en Xcode con **openFrameworks 0.12.1** (`MACOSX_DEPLOYMENT_TARGET >= 10.15`).
+- Ejecuta `patches/patch_addons_of012.sh <OF_ROOT>/addons` y abre [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) (configurado para C++17 y `MACOSX_DEPLOYMENT_TARGET >= 10.15`) en Xcode, o regenera el proyecto con Project Generator de **openFrameworks 0.12.1** para compilaciones Apple Silicon / Universales.
 - Autoriza los permisos de cámara cuando se soliciten en **Ajustes del Sistema > Privacidad y Seguridad > Cámara** (`NSCameraUsageDescription` incluido en `openFrameworks-Info.plist`).
 
 ---
@@ -95,6 +99,11 @@ Funciona en una computadora conectada a un proyector convencional y un sensor Ki
 ### Linux
 
 El repositorio actual incorpora un empaquetado moderno en **AppImage** (`./build_linux.sh`) basado en **openFrameworks 0.12.1 (GLFW 3.3 + OpenGL 3.2 Core y respaldo GL2)** con renderizado en dos ventanas, configuración automática de permisos USB/`udev` y almacenamiento persistente de datos.
+
+#### Requisitos Previos:
+- **glibc >= 2.35** (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch Linux o derivados).
+- Paquete **`libusb-1.0-0`** instalado en el anfitrión (`sudo apt install libusb-1.0-0`).
+- **`libfuse2`** para ejecutar la AppImage directamente, o ejecutarla con `--appimage-extract-and-run` en sistemas sin FUSE.
 
 #### 1. Ejecución con AppImage Portátil:
 ```bash
@@ -106,7 +115,9 @@ Opciones del lanzador:
 - `--gpu=auto|nvidia|mesa|software`: Selecciona el proveedor OpenGL/GLX o rasterizador por software.
 - `--gl2`: Fuerza el renderizado de compatibilidad OpenGL 2.1 en lugar de GL 3.2 Core.
 - `--wayland`: Permite usar Wayland nativo en lugar de XWayland/X11 (por defecto X11/XWayland para posicionamiento fiable multimonitor).
-- `--diagnostics`: Muestra información de GPU, sesión gráfica, estado USB/Kinect del kernel (`usbfs_memory_mb`, `gspca_kinect`, `lsusb`) y enlaces `ldd`, y luego sale.
+- `--setup` / `--setup-kinect`: Instala/actualiza reglas `udev` de Kinect, blacklist del kernel y búfer USB de 128 MB.
+- `--uninstall` / `--uninstall-kinect`: Elimina las reglas `udev` de Kinect y la configuración del búfer USB.
+- `--diagnostics`: Muestra información de GPU, sesión gráfica, estado USB/Kinect del kernel (`usbfs_memory_mb`, `gspca_kinect`, `power/control`, `lsusb`) y enlaces `ldd`, y luego sale.
 
 #### 2. Configuración del Sensor Kinect, Blacklist y Búfer USB:
 Kinect v1 (Xbox 360 Modelo 1414 y K4W Modelo 1473) requiere reglas `udev`, bloqueo del módulo conflictivo `gspca_kinect`, desactivación de autosuspensión USB en el hub padre y ampliación de `usbfs_memory_mb` a **128 MB** para evitar pérdida de fotogramas isócronos:
@@ -222,11 +233,8 @@ El objetivo es modelar con arena una isla que coincida con la forma de una isla 
 - Modela una isla grande en el centro de la caja (tienes 30 segundos). **No** debe tocar los bordes del arenero.
 - La aplicación verificará si detectó una isla válida. Si no es así, te pedirá intentarlo nuevamente.
 - Se anunciará el nombre de una isla (ej. *Australia*) y se proyectará su silueta de referencia.
-- Pasados 30 segundos, el software comparará el contorno de tu isla de arena con la máscara real y te mostrará una puntuación intermedia.
-- Dispones de 1 minuto adicional para ajustar las costas y corregir la forma.
-- Se mostrará un segundo resultado intermedio.
-- Dispones de 30 segundos finales para dar el último toque.
-- Se calcula la puntuación final y se compara contra la tabla de récords.
+- Dispones de **3 minutos (180 segundos)** para esculpir y perfeccionar las costas de la isla; en cualquier momento puedes presionar <kbd>Espacio</kbd> para ejecutar una evaluación intermedia y consultar tu similitud actual.
+- Al finalizar el tiempo, se calcula la puntuación final y se compara contra la tabla de récords.
 
 *Este juego fue presentado en eventos educativos en la isla danesa de Bornholm, tal como puede verse en este [video demostrativo](https://www.youtube.com/watch?v=dDMrxtH1hyU).*  
 *(Desarrollado principalmente por Rasmus R. Paulsen).*
@@ -253,7 +261,7 @@ El juego integrará automáticamente la nueva isla en la rotación aleatoria.
 ### 2. The Sandimals (Juego Competitivo para 2 Jugadores)
 
 En este juego, la caja de arena se divide en dos mitades. Cada jugador solo tiene permitido mover la arena de su lado:
-- **Objetivo:** Recolectar la mayor cantidad de **comida** y **pieles** posibles durante **5 minutos**.
+- **Objetivo:** Recolectar la mayor cantidad de **comida** y **pieles** posibles durante **3 minutos (180 segundos)**.
 - **Pieles:** Se consiguen teniendo conejos habitando en la tierra de tu lado. A más conejos, más pieles por segundo.
 - **Comida:** Se consigue teniendo peces nadando en el agua de tu lado. A más peces y más grandes, más comida por segundo.
 
@@ -263,7 +271,7 @@ Inicia la partida con <kbd>f</kbd> o <kbd>r</kbd> (modo Estándar), o presiona <
 
 #### Comportamiento de los Peces:
 - Cuerpo gris claro.
-- Cantidad fija (10, 20 o 30 según la dificultad).
+- Cantidad fija (**5, 15, 30 o 50** según los niveles de dificultad 0–3).
 - Su velocidad depende de su tamaño; se desplazan en cardúmenes.
 - Huyen de los tiburones (su centro se vuelve **rojo** al escapar).
 - Tienen tiempo de vida limitado (su centro se torna **gris** cuando van a morir).
@@ -272,7 +280,7 @@ Inicia la partida con <kbd>f</kbd> o <kbd>r</kbd> (modo Estándar), o presiona <
 - Si quedan varados en tierra seca, buscan pendientes hacia abajo para regresar al agua.
 
 #### Comportamiento de los Tiburones:
-- Cuerpo blanco; siempre hay exactamente 2 tiburones en la caja.
+- Cuerpo blanco; **0, 1 o 2** tiburones según el nivel de dificultad 0–3 (`0` en Principiante, `1` en Novato y `2` en Estándar/Experto).
 - Se mueven despacio y tienen el vientre **blanco** cuando están satisfechos.
 - Su vientre se vuelve **negro** cuando tienen hambre.
 - Su vientre se vuelve **rojo** cuando entran en cacería activa (se mueven muy rápido).
@@ -281,7 +289,7 @@ Inicia la partida con <kbd>f</kbd> o <kbd>r</kbd> (modo Estándar), o presiona <
 - Si quedan varados en tierra firme, descienden buscando agua.
 
 #### Comportamiento de los Conejos:
-- Cantidad fija (4, 6 o 10 según la dificultad).
+- Cantidad fija (**1, 3, 6 o 10** según los niveles de dificultad 0–3).
 - Se desplazan y se detienen sobre la tierra seca.
 
 *Consejo Interactivo:* Los jugadores pueden juntar las manos en forma de cuenco para recoger y transportar peces y tiburones a través del arenero.  
@@ -325,13 +333,13 @@ Un flujo típico de una aplicación en openFrameworks se estructura de la siguie
 ```cpp
 std::shared_ptr<ofAppBaseWindow> projWindow;
 std::shared_ptr<KinectProjector> kinectProjector;
-SandSurfaceRenderer* sandSurfaceRenderer;
+std::unique_ptr<SandSurfaceRenderer> sandSurfaceRenderer;
 
 void ofApp::setup() {
     kinectProjector = std::make_shared<KinectProjector>(projWindow);
     kinectProjector->setup(true);
 
-    sandSurfaceRenderer = new SandSurfaceRenderer(kinectProjector, projWindow);
+    sandSurfaceRenderer = std::make_unique<SandSurfaceRenderer>(kinectProjector, projWindow);
     sandSurfaceRenderer->setup(true);
 }
 
@@ -341,12 +349,11 @@ void ofApp::update() {
 }
 
 void ofApp::drawProjWindow(ofEventArgs &args) {
-    kinectProjector->drawProjectorWindow();
-    
-    if (!kinectProjector->isCalibrating()) {
+    if (kinectProjector->GetApplicationState() != KinectProjector::APPLICATION_STATE_CALIBRATING) {
         sandSurfaceRenderer->drawProjectorWindow();
         fboVehicles.draw(0, 0);
     }
+    kinectProjector->drawProjectorWindow();
 }
 ```
 
@@ -384,17 +391,16 @@ ofVec2f gradientAtKinectCoord(float x, float y); // Pendiente/gradiente de la ar
 
 #### 3. Funciones de Estado y Getters
 ```cpp
-bool isCalibrating();
+Application_state GetApplicationState(); // IDLE, SETUP, CALIBRATING, RUNNING
 bool isCalibrated();
 bool isImageStabilized();
 bool isBasePlaneUpdated();
-bool isROIUpdated();
 bool isCalibrationUpdated();
 
 ofRectangle getKinectROI();
 ofVec2f getKinectRes();
 ofVec3f getBasePlaneNormal();
-float getBasePlaneOffset();
+ofVec3f getBasePlaneOffset();
 ```
 
 ---
@@ -423,10 +429,10 @@ Este proyecto se distribuye bajo la licencia **GNU General Public License v2.0 (
 ## Registro de Cambios (Changelog)
 
 ### [2.0.0] - Modernización a openFrameworks 0.12.1, Multi-GPU y Correcciones QA
-- Actualización completa de openFrameworks 0.9.3 a **openFrameworks 0.12.1** (C++17, GLFW 3.3, OpenGL 3.2 Core GLSL 150 con respaldo `--gl2`, `ofXml` pugixml y OpenCV 4).
-- Pipeline AppImage actualizado a Ubuntu 22.04 con opciones GLVND multi-GPU (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--wayland`, `--diagnostics`) y actualización automática de shaders/temas/fuentes entre versiones.
-- Robustecimiento de `KinectGrabber` y estabilidad USB: eliminado use-after-move y giro continuo de CPU al 100%, corregido desbordamiento en `applySpaceFilter()` e inpainting, reconexión y watchdog de 5s en hilo secundario, blacklist de `gspca_kinect`, PIDs de audio K4W, desactivación de autosuspensión USB, `auto_detach_kernel_driver` y búfer kernel `usbfs_memory_mb` de **128 MB**.
-- Rendimiento y fiabilidad: malla renderizada con `ofVboMesh` y actualización bajo demanda (`surfaceDirty`), corrección de fugas/OOB/divisiones por cero en `SandSurfaceRenderer`, `ColorMap`, `TemporalFrameFilter`, `KinectProjector` y juegos, y actualización de VS2022 (`v143`), Xcode (`10.15+` y permiso de cámara) y script Windows PowerShell (`patches/patch_addons_of012.ps1`).
+- Actualización completa de openFrameworks 0.9.3 a **openFrameworks 0.12.1** (C++17/C++20, GLFW 3.3, OpenGL 3.2 Core GLSL 150 con respaldo `--gl2`, `ofXml` pugixml y OpenCV 4).
+- Pipeline AppImage actualizado a Ubuntu 22.04 con SHAs de addons fijados, purga de `libgomp`/GL/X11/libstdc++/libusb del anfitrión, opciones GLVND multi-GPU (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--wayland`, `--setup-kinect`, `--uninstall-kinect`, `--diagnostics`) y actualización automática de shaders/temas/fuentes entre versiones.
+- Robustecimiento gráfico NVIDIA y estabilidad USB/Kinect: sincronización OpenGL `GLsync` entre actualización de FBO y proyector, `__GL_THREADED_OPTIMIZATIONS=0` por defecto, eliminado use-after-move y giro continuo de CPU al 100% en `KinectGrabber`, corregido desbordamiento en `applySpaceFilter()` e inpainting, reconexión limpia `reinitKinect()` y watchdog progresivo fuera del hilo UI, reglas `udev` con `PULSE_IGNORE`/`ID_MM_DEVICE_IGNORE` para audio K4W, desactivación de autosuspensión USB en hubs padres, `libusb_set_auto_detach_kernel_driver` en todas las interfaces y búfer kernel `usbfs_memory_mb` de **128 MB**.
+- Rendimiento, precisión y distribución: malla renderizada con `ofVboMesh`, FBO de curvas de nivel `GL_R16F` en GL 3.2 Core, optimización de emparejamiento de islas (búsqueda gruesa-fina 5°/1°) y Boids, omisión de FBOs vacíos en reposo, corrección de OOB/fugas/divisiones por cero en controladores y shaders, respaldo automático de ruta de datos editable en Windows/macOS y limpieza de proyectos VS2022 (`x64`, `v143`) y Xcode (`10.15+`, C++17, Apple Silicon/Universal).
 
 ### Mejoras Modernas de Linux y Portabilidad
 - Generación de AppImage x86_64 portable.

@@ -22,21 +22,34 @@ if [ -f "$KINECT_CPP" ]; then
     echo "  ✓ ofxKinect patched (FREENECT_DEVICE_CAMERA)"
 fi
 
-# 2. libfreenect (Linux): auto-detach kernel driver (snd_usb_audio) in fnusb_keep_alive_led
+# 2. libfreenect (Linux): auto-detach kernel driver (gspca_kinect / snd_usb_audio) on all interface claims
 USB_LIBUSB_C="$ADDONS_DIR/ofxKinect/libs/libfreenect/src/usb_libusb10.c"
 if [ -f "$USB_LIBUSB_C" ]; then
     python3 - "$USB_LIBUSB_C" << 'PYEOF'
-import sys
+import re, sys
 path = sys.argv[1]
 with open(path, "r", encoding="utf-8", errors="replace") as f:
-    text = f.read()
-target = "\tres = libusb_claim_interface(audioHandle, 0);"
-replacement = "#ifdef __linux__\n\tlibusb_set_auto_detach_kernel_driver(audioHandle, 1);\n#endif\n\tres = libusb_claim_interface(audioHandle, 0);"
-if "libusb_set_auto_detach_kernel_driver(audioHandle, 1)" not in text and target in text:
-    text = text.replace(target, replacement, 1)
+    lines = f.readlines()
+
+pattern = re.compile(r'^([ \t]*)(\w+\s*=\s*)libusb_claim_interface\(([^,]+),\s*0\);')
+out = []
+patched = 0
+for line in lines:
+    m = pattern.match(line)
+    if m:
+        indent, _, handle = m.group(1), m.group(2), m.group(3).strip()
+        prev_context = "".join(out[-4:])
+        if f"libusb_set_auto_detach_kernel_driver({handle}, 1)" not in prev_context:
+            out.append("#ifdef __linux__\n")
+            out.append(f"{indent}libusb_set_auto_detach_kernel_driver({handle}, 1);\n")
+            out.append("#endif\n")
+            patched += 1
+    out.append(line)
+
+if patched > 0:
     with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
-    print("  ✓ libfreenect usb_libusb10.c patched (auto_detach_kernel_driver on audioHandle)")
+        f.writelines(out)
+    print(f"  ✓ libfreenect usb_libusb10.c patched (auto_detach_kernel_driver on {patched} interface claim(s))")
 PYEOF
 fi
 

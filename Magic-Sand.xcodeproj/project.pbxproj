@@ -1447,12 +1447,12 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = E4EB6923138AFD0F00A09F29 /* Project.xcconfig */;
 			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
 				CONFIGURATION_BUILD_DIR = "$(SRCROOT)/bin/";
 				COPY_PHASE_STRIP = NO;
 				DEAD_CODE_STRIPPING = YES;
 				GCC_AUTO_VECTORIZATION = YES;
-				GCC_ENABLE_SSE3_EXTENSIONS = YES;
-				GCC_ENABLE_SUPPLEMENTAL_SSE3_INSTRUCTIONS = YES;
 				GCC_INLINES_ARE_PRIVATE_EXTERN = NO;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				GCC_SYMBOLS_PRIVATE_EXTERN = NO;
@@ -1494,30 +1494,19 @@
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/calib3d,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/contrib,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/core,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/features2d,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/flann,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu/device,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu/device/detail,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/highgui,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/imgproc,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/legacy,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/ml,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/nonfree,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/objdetect,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/photo,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/stitching,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/stitching/detail,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/superres,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/ts,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/video,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/videostab,
 					../../../addons/ofxOpenCv/libs/opencv/lib,
-					../../../addons/ofxOpenCv/libs/opencv/lib/emscripten,
 					../../../addons/ofxOpenCv/libs/opencv/lib/osx,
-					../../../addons/ofxOpenCv/libs/opencv/license,
 					../../../addons/ofxOpenCv/src,
 					../../../addons/ofxParagraph/src,
 					../../../addons/ofxXmlSettings/libs,
@@ -1525,10 +1514,7 @@
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.15;
 				ONLY_ACTIVE_ARCH = YES;
-				OTHER_CPLUSPLUSFLAGS = (
-					"-D__MACOSX_CORE__",
-					"-mtune=native",
-				);
+				OTHER_CPLUSPLUSFLAGS = "-D__MACOSX_CORE__";
 				OTHER_LDFLAGS = (
 					"$(OF_CORE_FRAMEWORKS)",
 					"$(OF_CORE_LIBS)",
@@ -1543,12 +1529,12 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = E4EB6923138AFD0F00A09F29 /* Project.xcconfig */;
 			buildSettings = {
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
 				CONFIGURATION_BUILD_DIR = "$(SRCROOT)/bin/";
 				COPY_PHASE_STRIP = YES;
 				DEAD_CODE_STRIPPING = YES;
 				GCC_AUTO_VECTORIZATION = YES;
-				GCC_ENABLE_SSE3_EXTENSIONS = YES;
-				GCC_ENABLE_SUPPLEMENTAL_SSE3_INSTRUCTIONS = YES;
 				GCC_INLINES_ARE_PRIVATE_EXTERN = NO;
 				GCC_OPTIMIZATION_LEVEL = 3;
 				GCC_SYMBOLS_PRIVATE_EXTERN = NO;
@@ -1591,40 +1577,26 @@
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/calib3d,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/contrib,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/core,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/features2d,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/flann,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu/device,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu/device/detail,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/highgui,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/imgproc,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/legacy,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/ml,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/nonfree,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/objdetect,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/photo,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/stitching,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/stitching/detail,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/superres,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/ts,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/video,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/videostab,
 					../../../addons/ofxOpenCv/libs/opencv/lib,
-					../../../addons/ofxOpenCv/libs/opencv/lib/emscripten,
 					../../../addons/ofxOpenCv/libs/opencv/lib/osx,
-					../../../addons/ofxOpenCv/libs/opencv/license,
 					../../../addons/ofxOpenCv/src,
 					../../../addons/ofxParagraph/src,
 					../../../addons/ofxXmlSettings/libs,
 					../../../addons/ofxXmlSettings/src,
 				);
 				MACOSX_DEPLOYMENT_TARGET = 10.15;
-				OTHER_CPLUSPLUSFLAGS = (
-					"-D__MACOSX_CORE__",
-					"-mtune=native",
-				);
+				OTHER_CPLUSPLUSFLAGS = "-D__MACOSX_CORE__";
 				OTHER_LDFLAGS = (
 					"$(OF_CORE_FRAMEWORKS)",
 					"$(OF_CORE_LIBS)",
@@ -1641,11 +1613,7 @@
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
 				COPY_PHASE_STRIP = NO;
-				FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(FRAMEWORK_SEARCH_PATHS_QUOTED_FOR_TARGET_1)",
-				);
-				FRAMEWORK_SEARCH_PATHS_QUOTED_FOR_TARGET_1 = "\"$(SRCROOT)/../../../libs/glut/lib/osx\"";
+				FRAMEWORK_SEARCH_PATHS = "$(inherited)";
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_GENERATE_DEBUGGING_SYMBOLS = YES;
 				GCC_MODEL_TUNING = NONE;
@@ -1681,30 +1649,19 @@
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/calib3d,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/contrib,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/core,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/features2d,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/flann,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu/device,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu/device/detail,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/highgui,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/imgproc,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/legacy,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/ml,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/nonfree,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/objdetect,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/photo,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/stitching,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/stitching/detail,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/superres,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/ts,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/video,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/videostab,
 					../../../addons/ofxOpenCv/libs/opencv/lib,
-					../../../addons/ofxOpenCv/libs/opencv/lib/emscripten,
 					../../../addons/ofxOpenCv/libs/opencv/lib/osx,
-					../../../addons/ofxOpenCv/libs/opencv/license,
 					../../../addons/ofxOpenCv/src,
 					../../../addons/ofxParagraph/src,
 					../../../addons/ofxXmlSettings/libs,
@@ -1733,11 +1690,7 @@
 			buildSettings = {
 				COMBINE_HIDPI_IMAGES = YES;
 				COPY_PHASE_STRIP = YES;
-				FRAMEWORK_SEARCH_PATHS = (
-					"$(inherited)",
-					"$(FRAMEWORK_SEARCH_PATHS_QUOTED_FOR_TARGET_1)",
-				);
-				FRAMEWORK_SEARCH_PATHS_QUOTED_FOR_TARGET_1 = "\"$(SRCROOT)/../../../libs/glut/lib/osx\"";
+				FRAMEWORK_SEARCH_PATHS = "$(inherited)";
 				GCC_GENERATE_DEBUGGING_SYMBOLS = YES;
 				GCC_MODEL_TUNING = NONE;
 				HEADER_SEARCH_PATHS = (
@@ -1772,30 +1725,19 @@
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/calib3d,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/contrib,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/core,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/features2d,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/flann,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu/device,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/gpu/device/detail,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/highgui,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/imgproc,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/legacy,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/ml,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/nonfree,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/objdetect,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/photo,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/stitching,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/stitching/detail,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/superres,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/ts,
 					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/video,
-					../../../addons/ofxOpenCv/libs/opencv/include/opencv2/videostab,
 					../../../addons/ofxOpenCv/libs/opencv/lib,
-					../../../addons/ofxOpenCv/libs/opencv/lib/emscripten,
 					../../../addons/ofxOpenCv/libs/opencv/lib/osx,
-					../../../addons/ofxOpenCv/libs/opencv/license,
 					../../../addons/ofxOpenCv/src,
 					../../../addons/ofxParagraph/src,
 					../../../addons/ofxXmlSettings/libs,

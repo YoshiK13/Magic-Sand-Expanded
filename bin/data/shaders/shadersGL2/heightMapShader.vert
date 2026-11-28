@@ -60,7 +60,8 @@ void main()
     
     /* Transform vertex to proj coordinates: */
     vec4 screenPos = kinectProjMatrix * vertexCcx;
-    vec4 projectedPoint = screenPos / screenPos.z;
+    float invZ = (abs(screenPos.z) > 1e-6) ? (1.0 / screenPos.z) : 0.0;
+    vec4 projectedPoint = screenPos * invZ;
 
     projectedPoint.z = 0;
     projectedPoint.w = 1;

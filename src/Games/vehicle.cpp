@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "vehicle.h"
 #include <algorithm>
+#include <cmath>
 
 // Default value of static variable
 bool Vehicle::DrawFlipped = false;
@@ -33,7 +34,21 @@ Vehicle::Vehicle(std::shared_ptr<KinectProjector> const& k, ofPoint slocation, o
     globalVelocityChange.set(0, 0);
     velocity.set(0.0, 0.0);
     angle = 0;
+    size = 1.0f;
+    beach = false;
+    border = false;
+    beachDist = 1.0f;
+    maxVelocityChange = 0.5f;
+    maxRotation = 30.0f;
+    minborderDist = 50;
+    desiredseparation = 10;
+    wanderR = 10.0f;
+    wanderD = 80.0f;
+    change = 0.3f;
     wandertheta = 0;
+    topSpeed = 1.0f;
+    maxAge = 120;
+    DeathAge = 120;
     mother = false;
     motherLocation = smotherLocation;
 	spawnTime = GetTimeStamp();
@@ -105,7 +120,7 @@ ofPoint Vehicle::wanderEffect(){
     front *= wanderD;
     ofPoint circleloc = location + front;
     
-	float h = front.angle(ofVec2f(1,0)); // We need to know the heading to offset wandertheta
+	float h = std::atan2(front.y, front.x); // Heading in radians to offset wandertheta
     
     ofPoint circleOffSet = ofPoint(wanderR*cos(wandertheta+h),wanderR*sin(wandertheta+h));
     ofPoint target = circleloc + circleOffSet;
@@ -212,9 +227,7 @@ void Vehicle::applyVelocityChange(const ofPoint & velocityChange){
 
 int Vehicle::GetTimeStamp()
 {
-	time_t t = time(0);   // get time now
-	struct tm * now = localtime(&t);
-	return now->tm_sec + now->tm_min * 60 + now->tm_hour * 3600;
+	return static_cast<int>(ofGetElapsedTimef());
 }
 
 void Vehicle::update(){
@@ -230,7 +243,8 @@ void Vehicle::update(){
         float angleChange = desiredAngle - angle;
         angleChange += (angleChange > 180) ? -360 : (angleChange < -180) ? 360 : 0; // To take into account that the difference between -180 and 180 is 0 and not 360
         angleChange *= velocity.length();
-        angleChange /= topSpeed;
+        if (topSpeed > 1e-6f)
+            angleChange /= topSpeed;
         angleChange = std::max(std::min(angleChange, maxRotation), -maxRotation);
         angle += angleChange;
     }
@@ -244,7 +258,8 @@ void Vehicle::update(){
 void Fish::setup(){
     minborderDist = 50;
     internalBorders = borders;
-    internalBorders.scaleFromCenter((borders.width-minborderDist)/borders.width, (borders.height-minborderDist)/borders.height);
+    if (borders.width > minborderDist && borders.height > minborderDist)
+        internalBorders.scaleFromCenter((borders.width-minborderDist)/borders.width, (borders.height-minborderDist)/borders.height);
     
     wanderR = 10;         // Radius for our "wander circle"
     wanderD = 80;         // Distance for our "wander circle"
@@ -279,13 +294,16 @@ int Fish::getCurrentAge()
 
 void Fish::reSpawn(vector<Fish>& vehicles)
 {
+	if (vehicles.empty())
+		return;
+
 	// Do not find your self as the oldest
 	spawnTime = GetTimeStamp();
 
 	// Find oldest fish
 	int idx = -1;
 	int oldestAge = -1;
-	for (int i = 0; i < vehicles.size(); i++)
+	for (int i = 0; i < static_cast<int>(vehicles.size()); i++)
 	{
 		vehicles[i].isOldest = false;
 		if (vehicles[i].getCurrentAge() > oldestAge)
@@ -294,6 +312,8 @@ void Fish::reSpawn(vector<Fish>& vehicles)
 			oldestAge = vehicles[i].getCurrentAge();
 		}
 	}
+	if (idx < 0)
+		idx = 0;
 	vehicles[idx].isOldest = true;
 
 	// Spawn right in mother
@@ -316,7 +336,7 @@ ofPoint Fish::wanderEffect(){
     front *= wanderD;
     ofPoint circleloc = location + front;
     
-    float h = ofRadToDeg(atan2(front.y,front.x)); // Signed angle
+    float h = std::atan2(front.y, front.x); // Heading in radians
     
     ofPoint circleOffSet = ofPoint(wanderR*cos(wandertheta+h),wanderR*sin(wandertheta+h));
     ofPoint target = circleloc + circleOffSet;
@@ -364,21 +384,16 @@ ofPoint Fish::fleeEffect(std::vector<DangerousBOID>& dangers)
 
 ofPoint Fish::separateEffect(vector<Fish>& vehicles)
 {
-	//    float desiredseparation = r*2;
 	ofPoint velocityChange;
 	int count = 0;
-	ofPoint diff;
-	vector<Fish>::iterator other;
-	for (other = vehicles.begin(); other < vehicles.end(); other++)
+	for (const auto& other : vehicles)
 	{
-		desiredseparation = (size + other->size) * 1.5;
-
-		float d = (location - other->getLocation()).length();
-		if ((d > 0) && (d < desiredseparation)) {
-			diff = location - other->getLocation();
-			diff.normalize();
-			diff /= d;
-			velocityChange += diff;
+		const float sepDist = (size + other.size) * 1.5f;
+		const ofPoint diff = location - other.getLocation();
+		const float dSq = diff.lengthSquared();
+		if ((dSq > 0.0f) && (dSq < sepDist * sepDist)) {
+			const float d = std::sqrt(dSq);
+			velocityChange += diff / (d * d);
 			count++;
 		}
 	}
@@ -396,19 +411,18 @@ ofPoint Fish::separateEffect(vector<Fish>& vehicles)
 //// For every nearby boid in the system, calculate the average velocity
 ofPoint Fish::alignEffect(std::vector<Fish>& vehicles)
 {
-	//float neighbordist = 25;
-	float neighbordist = 10 + size;
+	const float neighbordist = 10.0f + size;
+	const float neighbordistSq = neighbordist * neighbordist;
 	ofPoint velocityChange;
 
 	int count = 0;
-	vector<Fish>::iterator other;
-	for (other = vehicles.begin(); other < vehicles.end(); other++)
+	for (const auto& other : vehicles)
 	{
-		float d = (location - other->getLocation()).length();
+		const float dSq = (location - other.getLocation()).lengthSquared();
 
-		if ((d > 0) && (d < neighbordist)) 
+		if ((dSq > 0.0f) && (dSq < neighbordistSq)) 
 		{
-			velocityChange += other->velocity;
+			velocityChange += other.velocity;
 			count++;
 		}
 	}
@@ -426,20 +440,19 @@ ofPoint Fish::alignEffect(std::vector<Fish>& vehicles)
 
 ofPoint Fish::cohesionEffect(std::vector<Fish>& vehicles)
 {
-	//float neighbordist = 25;
-	float neighbordist = 10 + size;
+	const float neighbordist = 10.0f + size;
+	const float neighbordistSq = neighbordist * neighbordist;
 	ofPoint velocityChange;
 	ofPoint desired;
 
 	int count = 0;
-	vector<Fish>::iterator other;
-	for (other = vehicles.begin(); other < vehicles.end(); other++)
+	for (const auto& other : vehicles)
 	{
-		float d = (location - other->getLocation()).length();
+		const float dSq = (location - other.getLocation()).lengthSquared();
 
-		if ((d > 0) && (d < neighbordist))
+		if ((dSq > 0.0f) && (dSq < neighbordistSq))
 		{
-			desired += other->location;
+			desired += other.location;
 			count++;
 		}
 	}
@@ -604,7 +617,8 @@ void Fish::setSizeAndSpeed(double sz)
 void Rabbit::setup(){
     minborderDist = 50;
     internalBorders = borders;
-    internalBorders.scaleFromCenter((borders.width-minborderDist)/borders.width, (borders.height-minborderDist)/borders.height);
+    if (borders.width > minborderDist && borders.height > minborderDist)
+        internalBorders.scaleFromCenter((borders.width-minborderDist)/borders.width, (borders.height-minborderDist)/borders.height);
     
     wanderR = 50;         // Radius for our "wander circle"
     wanderD = 0;         // Distance for our "wander circle"
@@ -617,10 +631,13 @@ void Rabbit::setup(){
     topSpeed = 1;
     velocityIncreaseStep = 2;
     maxStraightPath = 20;
+    currentStraightPathLength = 0;
     minVelocity = velocityIncreaseStep;
     
     minWaitingTime = 2;
     maxWaitingTime = 10;
+    waitCounter = 0;
+    waitTime = 0;
     setWait = false;
 }
 
@@ -638,7 +655,7 @@ ofPoint Rabbit::wanderEffect(){
     ofPoint circleloc = location + front;
     
     //    float h = ofRadToDeg(atan2(front.x,front.y));
-    //	float h = front.angle(ofVec2f(1,0)); // We need to know the heading to offset wandertheta
+    //	float h = std::atan2(front.y, front.x); // Heading in radians to offset wandertheta
     
     ofPoint circleOffSet = ofPoint(wanderR*cos(wandertheta+currDir),wanderR*sin(wandertheta+currDir));
     ofPoint target = circleloc + circleOffSet;
@@ -749,7 +766,6 @@ void Rabbit::draw()//, std::vector<ofVec2f> forces)
     {
         float nv = 255;
         int fact = 50;
-        float et = ofGetElapsedTimef();
         float hsb = nv/50 * (abs(((int)(ofGetElapsedTimef()*fact) % 100) - 50));
         c1.setHsb((int)hsb, 255, 255); // rainbow
         c2.setHsb(255-(int)hsb, 255, 255);
@@ -803,7 +819,8 @@ void Shark::setup()
 {
 	minborderDist = 50;
 	internalBorders = borders;
-	internalBorders.scaleFromCenter((borders.width - minborderDist) / borders.width, (borders.height - minborderDist) / borders.height);
+	if (borders.width > minborderDist && borders.height > minborderDist)
+		internalBorders.scaleFromCenter((borders.width - minborderDist) / borders.width, (borders.height - minborderDist) / borders.height);
 
 	wanderR = 10;         // Radius for our "wander circle"
 	wanderD = 80;         // Distance for our "wander circle"
@@ -886,7 +903,7 @@ ofPoint Shark::huntEffect(std::vector<Fish>& vehicles)
 		return ofPoint(0, 0);
 	}
 
-	float T = d / topSpeed;
+	float T = (topSpeed > 1e-6f) ? (d / topSpeed) : 0.0f;
 	ofPoint futureLoc = targetLoc + targetVel * T;
 
 	return arrivalEffect(futureLoc);
@@ -910,19 +927,19 @@ void Shark::setSizeAndSpeed(double sz)
 // Very expensive N^2 - could be speeded up using a spatial search structure
 ofPoint Shark::locateDensestFishPopulation(std::vector<Fish>& vehicles)
 {
-	double searchRad = 30;
+	const double searchRadSq = 30.0 * 30.0;
 
 	double maxDens = -1;
 	int maxIdx = -1;
-	for (int i = 0; i < vehicles.size(); i++)
+	for (size_t i = 0; i < vehicles.size(); i++)
 	{
 		double density = 0;
-		for (int j = 0; j < vehicles.size(); j++)
+		for (size_t j = 0; j < vehicles.size(); j++)
 		{
 			if (i != j)
 			{
-				float d = (vehicles[i].getLocation() - vehicles[j].getLocation()).length();
-				if (d < searchRad)
+				const float dSq = (vehicles[i].getLocation() - vehicles[j].getLocation()).lengthSquared();
+				if (dSq < searchRadSq)
 				{
 					density += vehicles[j].getSize();
 				}
@@ -931,7 +948,7 @@ ofPoint Shark::locateDensestFishPopulation(std::vector<Fish>& vehicles)
 		if (density > maxDens)
 		{
 			maxDens = density;
-			maxIdx = i;
+			maxIdx = static_cast<int>(i);
 		}
 	}
 	if (maxIdx < 0)
@@ -1105,7 +1122,7 @@ ofPoint Shark::wanderEffect()
 	front *= wanderD;
 	ofPoint circleloc = location + front;
 
-	float h = ofRadToDeg(atan2(front.y, front.x)); // Signed angle
+	float h = std::atan2(front.y, front.x); // Heading in radians
 
 	ofPoint circleOffSet = ofPoint(wanderR*cos(wandertheta + h), wanderR*sin(wandertheta + h));
 	ofPoint target = circleloc + circleOffSet;

@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "SandSurfaceRenderer.h"
 #include <algorithm>
+#include <cmath>
 
 using namespace ofxCSG;
 
@@ -42,6 +43,7 @@ selectedColor(0){
 }
 
 SandSurfaceRenderer::~SandSurfaceRenderer(){
+    ofRemoveListener(ofEvents().exit, this, &SandSurfaceRenderer::exit);
     delete gui;
     delete gui2;
     delete gui3;
@@ -62,7 +64,12 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
     // Initialize the fbos and images
     projResX = std::max(1, projWindow->getWidth());
     projResY = std::max(1, projWindow->getHeight());
-    contourLineFramebufferObject.allocate(projResX+1, projResY+1, GL_RGBA);
+    if (ofIsGLProgrammableRenderer()) {
+        contourLineFramebufferObject.allocate(projResX+1, projResY+1, GL_R16F);
+    }
+    if (!contourLineFramebufferObject.isAllocated()) {
+        contourLineFramebufferObject.allocate(projResX+1, projResY+1, GL_RGBA);
+    }
     contourLineFramebufferObject.begin();
     ofClear(0,0,0,255);
     contourLineFramebufferObject.end();
@@ -111,10 +118,15 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
     elevationMax = -heightMap.getScalarRangeMax();
     
     // Calculate the  height map elevation scaling and offset coefficients
-	heightMapScale = (heightMap.getNumEntries()-1)/((elevationMax-elevationMin));
+    float elevRange = elevationMax - elevationMin;
+    if (std::abs(elevRange) < 1e-6f) {
+        elevRange = -1.0f;
+    }
+	heightMapScale = (heightMap.getNumEntries()-1)/elevRange;
 	heightMapOffset = 0.5/heightMap.getNumEntries()-heightMapScale*elevationMin;
     
     // Calculate the contourline fbo scaling and offset coefficients
+    contourLineDistance = std::max(0.5f, contourLineDistance);
 	contourLineFboScale = elevationMin-elevationMax;
 	contourLineFboOffset = elevationMax;
     contourLineFactor = contourLineFboScale/contourLineDistance;
@@ -404,6 +416,9 @@ void SandSurfaceRenderer::updateColorListColor(int i, int j){
 
 void SandSurfaceRenderer::populateColorList(){
     colorList->clear();
+    if (heightMap.size() < 2) {
+        return;
+    }
     for (int i = 0 ; i < heightMap.size() ; i++){
         int j = heightMap.size()-1-i;
         colorList->add("color");
@@ -438,7 +453,7 @@ void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
         heightMap.addKey(heightMap[j].color, newheight);
         onScrollViewEvent(ofxDatGuiScrollViewEvent(colorList, colorList->get(selectedColor+1), selectedColor+1));
     } else if (e.target->is("Remove color")){
-        if (heightMap.size() > 1){
+        if (heightMap.size() > 2){
             int j = heightMap.size()-1-selectedColor;
             heightMap.removeKey(j);
             colorList->remove(selectedColor);
@@ -497,7 +512,7 @@ void SandSurfaceRenderer::onColorPickerEvent(ofxDatGuiColorPickerEvent e){
 
 void SandSurfaceRenderer::onSliderEvent(ofxDatGuiSliderEvent e){
     if (e.target->is("Contour lines distance")) {
-        contourLineDistance = e.value;
+        contourLineDistance = std::max(0.5f, static_cast<float>(e.value));
         contourLineFactor = contourLineFboScale/contourLineDistance;        
         surfaceDirty = true;
     } else if (e.target->is("Height")) {
@@ -583,6 +598,9 @@ bool SandSurfaceRenderer::loadSettings(){
     colorMapFile = root.getChild("colorMapFile").getValue();
     drawContourLines = root.getChild("drawContourLines").getBoolValue();
     contourLineDistance = root.getChild("contourLineDistance").getFloatValue();
+    if (contourLineDistance < 0.5f) {
+        contourLineDistance = 10.0f;
+    }
     
     return true;
 }

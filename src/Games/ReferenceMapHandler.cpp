@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "ReferenceMapHandler.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -49,47 +50,53 @@ void CReferenceMapHandler::Init()
 
 int CReferenceMapHandler::GetActualRef()
 {
-	if (CycleMode == 0)
-		return ActualMap;
+	if (ReferenceMaps.empty())
+		return -1;
 
-	if (CycleMode == 1)
-	{
-		return ActualMap;
-	}
 	if (CycleMode == 2)
 	{
-		if (ActualMap >= IDList.size()-1)
+		if (IDList.size() != ReferenceMaps.size())
 		{
-			return ActualMap;
+			PermuteMapOrder();
 		}
-		else
+		if (ActualMap >= 0 && ActualMap < static_cast<int>(IDList.size()))
 		{
 			return IDList[ActualMap];
 		}
+		return IDList[0];
 	}
 
+	if (ActualMap < 0 || ActualMap >= static_cast<int>(ReferenceMaps.size()))
+	{
+		ActualMap = 0;
+	}
 	return ActualMap;
 }
 
 void CReferenceMapHandler::CycleMap()
 {
+	if (ReferenceMaps.empty())
+		return;
+
 	if (CycleMode == 0)
 		return;
 	if (CycleMode == 1)
 	{
 		ActualMap++;
-		if (ActualMap >= ReferenceMaps.size())
+		if (ActualMap >= static_cast<int>(ReferenceMaps.size()))
 			ActualMap = 0;
 	}
 	if (CycleMode == 2)
 	{
-		if (IDList.size() == 0)
+		if (IDList.size() != ReferenceMaps.size())
 		{
 			PermuteMapOrder();
+			ActualMap = 0;
 		}
 		ActualMap++;
-		if (ActualMap >= ReferenceMaps.size())
+		if (ActualMap >= static_cast<int>(ReferenceMaps.size()))
 		{
+			ActualMap = 0;
 			PermuteMapOrder();
 		}
 	}
@@ -97,16 +104,21 @@ void CReferenceMapHandler::CycleMap()
 
 void CReferenceMapHandler::PermuteMapOrder()
 {
+	if (ReferenceMaps.empty())
+	{
+		IDList.clear();
+		return;
+	}
 	ofSeedRandom();
 	IDList.resize(ReferenceMaps.size());
 
-	for (int i = 0; i < ReferenceMaps.size(); i++)
+	for (size_t i = 0; i < ReferenceMaps.size(); i++)
 	{
-		IDList[i] = i;
+		IDList[i] = static_cast<int>(i);
 	}
-	for (int i = 0; i < IDList.size(); i++)
+	for (size_t i = 0; i < IDList.size(); i++)
 	{
-		int newID = (int)ofRandom(IDList.size() - 1);
+		int newID = std::min(static_cast<int>(IDList.size()) - 1, static_cast<int>(ofRandom(IDList.size())));
 
 		int t = IDList[i];
 		IDList[i] = IDList[newID];

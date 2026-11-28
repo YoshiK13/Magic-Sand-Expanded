@@ -35,7 +35,11 @@ ofxKinectProjectorToolkit::ofxKinectProjectorToolkit(ofVec2f sprojRes, ofVec2f s
 
 void ofxKinectProjectorToolkit::calibrate(vector<ofVec3f> pairsKinect,
                                           vector<ofVec2f> pairsProjector) {
-    int nPairs = pairsKinect.size();
+    int nPairs = static_cast<int>(pairsKinect.size());
+    if (nPairs < 6 || pairsKinect.size() != pairsProjector.size()) {
+        ofLogError("ofxKinectProjectorToolkit") << "Insufficient or mismatched calibration point pairs: " << nPairs;
+        return;
+    }
     cv::Mat A = cv::Mat::zeros(nPairs * 2, 11, CV_64F);
     cv::Mat yMat = cv::Mat::zeros(nPairs * 2, 1, CV_64F);
 
@@ -81,6 +85,9 @@ ofVec2f ofxKinectProjectorToolkit::getProjectedPoint(ofVec3f worldPoint) {
     ofVec4f pts = ofVec4f(worldPoint);
     pts.w = 1;
     ofVec4f rst = projMatrice*(pts);
+    if (std::abs(rst.z) < 1e-6f) {
+        return ofVec2f(0.0f, 0.0f);
+    }
     ofVec2f projectedPoint(rst.x/rst.z, rst.y/rst.z);
     return projectedPoint;
 }

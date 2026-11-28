@@ -22,6 +22,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "MapGameController.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 //#include <direct.h>
 
@@ -424,6 +426,11 @@ bool CMapGameController::CreateFinalResult()
 bool CMapGameController::CreateWelcomeScreen()
 {
 	int actRef = referenceMapHandler.GetActualRef();
+	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceNames.size()) ||
+	    actRef >= static_cast<int>(scoreTrackers.size()))
+	{
+		return false;
+	}
 	std::string RefMapName = referenceMapHandler.ReferenceNames[actRef];
 
 	std::string HScoreText;
@@ -484,6 +491,7 @@ bool CMapGameController::CreateWelcomeScreen()
 		if (!temp.load(referenceImage))
 		{
 			ofLogVerbose("CMapGameController") << "CreateWelcomeScreen(): could not read " + referenceImage;
+			fboProjWindow.end();
 			return false;
 		}
 		double sW = temp.getWidth();
@@ -491,6 +499,7 @@ bool CMapGameController::CreateWelcomeScreen()
 		if (sW == 0 || sH == 0)
 		{
 			ofLogVerbose("CMapGameController") << "splash image invalid";
+			fboProjWindow.end();
 			return false;
 		}
 
@@ -609,6 +618,11 @@ bool CMapGameController::CreateSplashScreen()
 
 bool CMapGameController::StartGame()
 {
+	if (referenceMapHandler.ReferenceMaps.empty())
+	{
+		ofLogWarning("CMapGameController") << "StartGame(): no reference maps loaded";
+		return false;
+	}
 	if (GameSequence[CurrentGameSequence] != GAME_STATE_IDLE)
 	{
 		// Stop the game
@@ -938,7 +952,13 @@ bool CMapGameController::ConnectedComponentAnalysis()
 		M = ofxCv::toCv(BinaryLandImage);
 	}
 
-	cv::Mat bw = M(ROI);
+	cv::Rect safeROI = ROI & cv::Rect(0, 0, M.cols, M.rows);
+	if (safeROI.width <= 0 || safeROI.height <= 0)
+	{
+		ofLogVerbose("CMapGameController") << "ConnectedComponentAnalysis(): invalid ROI";
+		return false;
+	}
+	cv::Mat bw = M(safeROI);
 
 	if (debugOn)
 	{
@@ -982,7 +1002,11 @@ bool CMapGameController::ConnectedComponentAnalysis()
 	}
 
 	double BLOBArea = cv::sum(maxBLOBImage)[0] / 255.0;
-	double MaxPossible = kinectROI.width * kinectROI.height;
+	double MaxPossible = static_cast<double>(safeROI.width) * static_cast<double>(safeROI.height);
+	if (MaxPossible <= 0.0)
+	{
+		return false;
+	}
 	double occupPercent = BLOBArea / MaxPossible;
 	if (occupPercent < 0.05)
 	{
@@ -1289,14 +1313,13 @@ bool CMapGameController::SafeReadBinaryImage(cv::Mat &img, const std::string &fn
 
 void CMapGameController::CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, cv::Mat& MatchImage, double &DSC)
 {
+	const bool writeMatch = !MatchImage.empty() && MatchImage.rows == I.rows && MatchImage.cols == I.cols && MatchImage.type() == CV_8UC3;
 	int dX = (Xi - T.cols / 2);
 	int dY = (Yi - T.rows / 2);
 
 	// Run through template
 
 	int match = 0;
-	int Inm = 0;
-	int Tnm = 0;
 	int NI = 0;
 	int NT = 0;
 	for (int i = 0; i < T.rows; ++i)
@@ -1304,17 +1327,16 @@ void CMapGameController::CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, c
 		int Ii = i + dY;
 		if (Ii >= 0 && Ii < I.rows)
 		{
-			uchar *pI = I.ptr<uchar>(Ii);
-			uchar *pT = T.ptr<uchar>(i);
+			const uchar *pI = I.ptr<uchar>(Ii);
+			const uchar *pT = T.ptr<uchar>(i);
+			cv::Vec3b *pMatch = writeMatch ? MatchImage.ptr<cv::Vec3b>(Ii) : nullptr;
 			for (int j = 0; j < T.cols; ++j)
 			{
 				int Ij = j + dX;
 				if (Ij >= 0 && Ij < I.cols)
 				{
-					cv::Vec3b &MarkPixel = MatchImage.at<cv::Vec3b>(Ii, Ij);
-
-					bool Ion = pI[Ij] > 0;
-					bool Ton = pT[j] > 0;
+					const bool Ion = pI[Ij] > 0;
+					const bool Ton = pT[j] > 0;
 
 					if (Ion)
 						NI++;
@@ -1324,32 +1346,30 @@ void CMapGameController::CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, c
 					if (Ion && Ton)
 					{
 						match++;
-						MarkPixel = cv::Vec3b(0, 255, 0);
+						if (writeMatch)
+							pMatch[Ij] = cv::Vec3b(0, 255, 0);
 					}
-
-					if (Ion && !Ton)
+					else if (writeMatch && Ion && !Ton)
 					{
-						Inm++;
-						MarkPixel = cv::Vec3b(128, 0, 0);
+						pMatch[Ij] = cv::Vec3b(128, 0, 0);
 					}
-
-					if (!Ion && Ton)
+					else if (writeMatch && !Ion && Ton)
 					{
-						Tnm++;
-						MarkPixel = cv::Vec3b(0, 0, 128);
+						pMatch[Ij] = cv::Vec3b(0, 0, 128);
 					}
-
 				}
 			}
 		}
 	}
-	DSC = 2 * (double)match / (NI + NT);
+	DSC = (NI + NT > 0) ? (2.0 * static_cast<double>(match) / (NI + NT)) : 0.0;
 }
 
 
 bool CMapGameController::MatchMap()
 {
 	int actRef = referenceMapHandler.GetActualRef();
+	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceMaps.size()))
+		return false;
 	std::string RefMap = referenceMapHandler.ReferenceMaps[actRef];
 
 	std::string FoundMap = debugBaseDir + "HM_cutout_maxBlob.png";
@@ -1382,11 +1402,25 @@ bool CMapGameController::MatchMap()
 	double AfMap = cv::sum(fMap)[0] / 255.0;
 	double ArefMap = cv::sum(refMap)[0] / 255.0;
 
+	if (AfMap <= 0.0 || ArefMap <= 0.0)
+	{
+		ofLogWarning("CMapGameController") << "MatchMap(): empty island or reference map";
+		return false;
+	}
+
 	std::cout << "Area found " << AfMap << " ref " << ArefMap << std::endl;
 	double factor = sqrt(AfMap / ArefMap);
+	if (!std::isfinite(factor) || factor <= 0.0)
+	{
+		return false;
+	}
 
 	cv::Mat ScaledI;
 	cv::resize(refMap, ScaledI, cv::Size(), factor, factor, cv::INTER_AREA);
+	if (ScaledI.empty())
+	{
+		return false;
+	}
 //	cv::imwrite(ScaledRef, ScaledI);
 
 	// Apply scaling transformation to LM
@@ -1431,34 +1465,46 @@ bool CMapGameController::MatchMap()
 	double midY = Itrans.rows / 2;
 	//logout << "CM: " << CMx << ", " << CMy << " mid: " << midX << ", " << midY << std::endl;
 
-	cv::Mat MatchImage = cv::Mat::zeros(fMap.size(), CV_8UC3);
-
 	double DSC = 0;
-
 	double maxDSC = 0;
 	double maxAngle = -1000;
 
 	MinSearchAngle = -180.0;
 	MaxSearchAngle = 180.0;
 
-	// Check rotations across full 360 degrees for robust island detection in any orientation
-	for (double angle = MinSearchAngle; angle <= MaxSearchAngle; angle++)
+	// Coarse-to-fine 360-degree rotation search (5 deg step -> 1 deg refinement)
+	cv::Mat emptyMatch;
+	cv::Mat Irot(Itrans.rows, Itrans.cols, Itrans.type());
+	const cv::Point2f center(Itrans.cols / 2.0f, Itrans.rows / 2.0f);
+
+	double bestCoarseDSC = -1.0;
+	double bestCoarseAngle = 0.0;
+	for (double angle = MinSearchAngle; angle < MaxSearchAngle; angle += 5.0)
 	{
-		cv::Mat Irot = cv::Mat::zeros(Itrans.rows, Itrans.cols, Itrans.type());
+		cv::Mat rotMat = cv::getRotationMatrix2D(center, angle, 1.0);
+		cv::warpAffine(Itrans, Irot, rotMat, Irot.size());
+		CompareImages(fMap, Irot, CMx, CMy, emptyMatch, DSC);
 
-		cv::Point center = cv::Point(Itrans.cols / 2, Itrans.rows / 2);
-		double scale = 1.0;
-		cv::Mat rotMat = cv::getRotationMatrix2D(center, angle, scale);
-		warpAffine(Itrans, Irot, rotMat, Irot.size());
+		if (DSC > bestCoarseDSC)
+		{
+			bestCoarseDSC = DSC;
+			bestCoarseAngle = angle;
+		}
+	}
 
-		CompareImages(fMap, Irot, CMx, CMy, MatchImage, DSC);
+	maxDSC = bestCoarseDSC;
+	maxAngle = bestCoarseAngle;
+	for (double angle = bestCoarseAngle - 4.0; angle <= bestCoarseAngle + 4.0; angle += 1.0)
+	{
+		cv::Mat rotMat = cv::getRotationMatrix2D(center, angle, 1.0);
+		cv::warpAffine(Itrans, Irot, rotMat, Irot.size());
+		CompareImages(fMap, Irot, CMx, CMy, emptyMatch, DSC);
 
 		if (DSC > maxDSC)
 		{
 			maxDSC = DSC;
 			maxAngle = angle;
 		}
-		//		std::cout << "Angle " << angle << " DSC " << DSC << std::endl;
 	}
 	std::cout << "Max DSC " << maxDSC << " at angle " << maxAngle << std::endl;
 
@@ -1472,16 +1518,12 @@ bool CMapGameController::MatchMap()
 	//std::ofstream fost(ScoreOut.c_str());
 	//fost << finalScore << std::endl;
 
-	cv::Mat Irot = cv::Mat::zeros(Itrans.rows, Itrans.cols, Itrans.type());
-
-	cv::Point center = cv::Point(Itrans.cols / 2, Itrans.rows / 2);
-	double scale = 1.0;
-	cv::Mat rotMat = cv::getRotationMatrix2D(center, maxAngle, scale);
-	warpAffine(Itrans, Irot, rotMat, Irot.size());
+	cv::Mat rotMat = cv::getRotationMatrix2D(center, maxAngle, 1.0);
+	cv::warpAffine(Itrans, Irot, rotMat, Irot.size());
 
 	if (debugOn)
 	{
-		MatchImage = cv::Mat::zeros(fMap.size(), CV_8UC3);
+		cv::Mat MatchImage = cv::Mat::zeros(fMap.size(), CV_8UC3);
 		CompareImages(fMap, Irot, CMx, CMy, MatchImage, DSC);
 		WriteRGBOpenCVMat(MatchImage, BestMatchOut);
 	}
@@ -1600,6 +1642,10 @@ bool ReadReferenceLMRaw(std::vector<cv::Point2f>& LMs, std::string& referenceLM)
 
 bool CMapGameController::EstimateBorderColor(cv::Mat& RefImage, cv::Scalar& borderColor)
 {
+	if (RefImage.empty() || RefImage.channels() < 3)
+	{
+		return false;
+	}
 	double Rsum = 0;
 	double Gsum = 0;
 	double Bsum = 0;
@@ -1633,6 +1679,11 @@ bool CMapGameController::EstimateBorderColor(cv::Mat& RefImage, cv::Scalar& bord
 		}
 	}
 
+	if (npix <= 0)
+	{
+		return false;
+	}
+
 	Rsum /= (double)npix;
 	Gsum /= (double)npix;
 	Bsum /= (double)npix;
@@ -1660,6 +1711,9 @@ std::string GetDateTimeString()
 bool CMapGameController::UpdateScores()
 {
 	int ActualMap = referenceMapHandler.GetActualRef();
+	if (ActualMap < 0 || ActualMap >= static_cast<int>(referenceMapHandler.ReferenceMaps.size()) ||
+	    ActualMap >= static_cast<int>(scoreTrackers.size()) || ActualMap >= static_cast<int>(scoreFileNames.size()))
+		return false;
 
 	bool isHighScore = false;
 	int currentHScore = 0;
@@ -1702,6 +1756,9 @@ bool CMapGameController::UpdateScores()
 bool CMapGameController::CreateScoreTexts(bool intermediate)
 {
 	int actRef = referenceMapHandler.GetActualRef();
+	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceNames.size()) ||
+	    actRef >= static_cast<int>(scoreTrackers.size()))
+		return false;
 	//std::string RefMap = referenceMapHandler.ReferenceMaps[actRef];
 	std::string RefMapName = referenceMapHandler.ReferenceNames[actRef];
 
@@ -1772,6 +1829,9 @@ bool CMapGameController::ComputeProjectorMap()
 
 
 	int actRef = referenceMapHandler.GetActualRef();
+	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceMaps.size()) ||
+	    actRef >= static_cast<int>(referenceMapHandler.ReferenceNames.size()))
+		return false;
 	std::string RefMap = referenceMapHandler.ReferenceMaps[actRef];
 	std::string RefMapName = referenceMapHandler.ReferenceNames[actRef];
 

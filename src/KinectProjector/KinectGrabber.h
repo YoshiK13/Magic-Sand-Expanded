@@ -84,10 +84,19 @@ public:
     }
     
     float getRawDepthAt(int x, int y){
+        std::lock_guard<std::mutex> lock(rawDepthLock);
         if (x < 0 || y < 0 || static_cast<unsigned int>(x) >= width || static_cast<unsigned int>(y) >= height || !kinectDepthImage.isAllocated()) {
             return 0.0f;
         }
         return kinectDepthImage.getData()[y * width + x];
+    }
+
+    void setColorEnabled(bool enabled) {
+        colorEnabled.store(enabled);
+    }
+
+    bool isColorEnabled() const {
+        return colorEnabled.load();
     }
     
 	ofMatrix4x4 getWorldMatrix();
@@ -118,6 +127,8 @@ public:
     
 private:
 	void threadedFunction() override;
+    void reinitKinect();
+    void drainChannels();
     void filter();
     bool isInsideROI(int x, int y); // test is x, y is inside ROI
     void applySpaceFilter();
@@ -146,6 +157,8 @@ private:
     // Kinect parameters
 	std::atomic<bool> kinectOpened;
     std::atomic<bool> kinectStalled;
+    std::atomic<bool> colorEnabled;
+    mutable std::mutex rawDepthLock;
     std::mutex worldMatrixLock;
     ofMatrix4x4 cachedWorldMatrix;
     ofxKinect               kinect;

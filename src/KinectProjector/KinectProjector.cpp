@@ -28,36 +28,64 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 using namespace ofxCSG;
 
 KinectProjector::KinectProjector(std::shared_ptr<ofAppBaseWindow> const& p)
-:ROIcalibrated(false),
+:secondScreenFound(false),
+kinectOpened(false),
+kinectStalled(false),
+newFrameReceived(false),
+lastKinectOpenTry(0.0f),
+ROIcalibrated(false),
 projKinectCalibrated(false),
 calibrationFromXml(false),
-//calibrating (false),
-basePlaneUpdated (false),
+projKinectCalibrationUpdated(false),
 basePlaneComputed(false),
-projKinectCalibrationUpdated (false),
-//ROIUpdated (false),
-imageStabilized (false),
-waitingForFlattenSand (false),
+basePlaneUpdated(false),
+imageStabilized(false),
+waitingForFlattenSand(false),
 drawKinectView(false),
 drawKinectColorView(true),
-isInverted(false)
+calibrationState(CALIBRATION_STATE_FULL_AUTO_CALIBRATION),
+ROICalibState(ROI_CALIBRATION_STATE_DONE),
+autoCalibState(AUTOCALIB_STATE_DONE),
+fullCalibState(FULL_CALIBRATION_STATE_DONE),
+applicationState(APPLICATION_STATE_SETUP),
+projWindow(p),
+spatialFiltering(true),
+followBigChanges(false),
+numAveragingSlots(15),
+doInpainting(false),
+doFullFrameFiltering(false),
+fpsKinectText(nullptr),
+gradFieldcols(0),
+gradFieldrows(0),
+gradFieldResolution(10),
+arrowLength(25.0f),
+fishInd(-1),
+threshold(0.0f),
+doShowROIonProjector(false),
+projFboHasContent(true),
+maxOffset(0.0f),
+maxOffsetSafeRange(50.0f),
+maxOffsetBack(0.0f),
+currentCalibPts(0),
+trials(0),
+upframe(false),
+TemporalFrameCounter(0),
+TemporalFilteringType(1),
+chessboardSize(300),
+chessboardX(5),
+chessboardY(4),
+displayGui(false),
+gui(nullptr),
+StatusGUI(nullptr),
+isInverted(false),
+DumpDebugFiles(false),
+DebugFileOutDir("DebugFiles/")
 {
-	kinectOpened = false;
-	kinectStalled = false;
-	newFrameReceived = false;
-	gui = nullptr;
-	StatusGUI = nullptr;
-	fpsKinectText = nullptr;
-	doShowROIonProjector = false;
-	applicationState = APPLICATION_STATE_SETUP;
-    projWindow = p;
-	TemporalFilteringType = 1;
-	DumpDebugFiles = false;
-	DebugFileOutDir = "DebugFiles/";
 }
 
 KinectProjector::~KinectProjector()
 {
+	ofRemoveListener(ofEvents().exit, this, &KinectProjector::exit);
 	delete gui;
 	gui = nullptr;
 	delete StatusGUI;
@@ -277,10 +305,13 @@ void KinectProjector::updateStatusGUI()
 	StatusGUI->getLabel("Calibration Step")->setLabel("Calibration Step: " + calibrationText);;
 	StatusGUI->getLabel("Calibration Step")->setLabelColor(ofColor(0, 255, 255));
 
-	gui->getToggle("Spatial filtering")->setChecked(spatialFiltering);
-	gui->getToggle("Quick reaction")->setChecked(followBigChanges);
-	gui->getToggle("Inpaint outliers")->setChecked(doInpainting);
-	gui->getToggle("Full Frame Filtering")->setChecked(doFullFrameFiltering);
+	if (gui)
+	{
+		gui->getToggle("Spatial filtering")->setChecked(spatialFiltering);
+		gui->getToggle("Quick reaction")->setChecked(followBigChanges);
+		gui->getToggle("Inpaint outliers")->setChecked(doInpainting);
+		gui->getToggle("Full Frame Filtering")->setChecked(doFullFrameFiltering);
+	}
 }
 
 void KinectProjector::update()
@@ -327,6 +358,8 @@ void KinectProjector::update()
 			StatusGUI->update();
 	}
 
+	kinectgrabber.setColorEnabled(applicationState != APPLICATION_STATE_RUNNING || drawKinectColorView);
+
     // Get images from kinect grabber
     ofFloatPixels filteredframe;
     if (kinectOpened && kinectgrabber.filtered.tryReceive(filteredframe)) 
@@ -362,9 +395,7 @@ void KinectProjector::update()
         }
         
         // Update grabber stored frame number
-        kinectgrabber.lock();
         kinectgrabber.decStoredframes();
-        kinectgrabber.unlock();
         
         // Is the depth image stabilized
         imageStabilized = kinectgrabber.isImageStabilized();
@@ -423,14 +454,14 @@ void KinectProjector::update()
         }
     }
 
-	fboProjWindow.begin();
-
-	if (applicationState != APPLICATION_STATE_CALIBRATING)
+	if (applicationState == APPLICATION_STATE_CALIBRATING)
 	{
-		ofClear(255, 255, 255, 0);
+		projFboHasContent = true;
 	}
-	if (doShowROIonProjector && ROIcalibrated && kinectOpened)
+	else if (doShowROIonProjector && ROIcalibrated && kinectOpened)
 	{
+		fboProjWindow.begin();
+		ofClear(255, 255, 255, 0);
 		ofNoFill();
 		ofSetLineWidth(4);
 
@@ -457,12 +488,24 @@ void KinectProjector::update()
 		ofSetColor(255, 0, 255);
 		tempRect2 = ofRectangle(ofPoint(UL.x - 2, UL.y - 2), ofPoint(UL.x + 2, UL.y + 2));
 		ofDrawRectangle(tempRect2);
+		fboProjWindow.end();
+		projFboHasContent = true;
 	}
 	else if (applicationState == APPLICATION_STATE_SETUP)
 	{
+		fboProjWindow.begin();
+		ofClear(255, 255, 255, 0);
 		ofBackground(255); // Set to white in setup mode
+		fboProjWindow.end();
+		projFboHasContent = true;
 	}
-	fboProjWindow.end();
+	else if (projFboHasContent)
+	{
+		fboProjWindow.begin();
+		ofClear(255, 255, 255, 0);
+		fboProjWindow.end();
+		projFboHasContent = false;
+	}
 }
 
 void KinectProjector::mousePressed(int x, int y, int button)
@@ -504,6 +547,12 @@ void KinectProjector::mouseReleased(int x, int y, int button)
 			int xmax = std::max((int)ROIStartPoint.x, (int)ROICurrentPoint.x);
 			int ymin = std::min((int)ROIStartPoint.y, (int)ROICurrentPoint.y);
 			int ymax = std::max((int)ROIStartPoint.y, (int)ROICurrentPoint.y);
+
+			if ((xmax - xmin) < 10 || (ymax - ymin) < 10)
+			{
+				ofLogWarning("KinectProjector") << "Manual ROI too small (" << (xmax - xmin) << "x" << (ymax - ymin) << "), ignoring";
+				return;
+			}
 
 			ofRectangle tempRect(xmin, ymin, xmax - xmin, ymax - ymin);
 			kinectROI = tempRect;
@@ -608,11 +657,11 @@ void KinectProjector::updateROIFromCalibration()
 	ofVec2f b = worldCoordTokinectCoord(projCoordAndWorldZToWorldCoord(projRes.x, 0, basePlaneOffset.z));
 	ofVec2f c = worldCoordTokinectCoord(projCoordAndWorldZToWorldCoord(projRes.x, projRes.y, basePlaneOffset.z));
 	ofVec2f d = worldCoordTokinectCoord(projCoordAndWorldZToWorldCoord(0, projRes.y, basePlaneOffset.z));
-	float x1 = max(a.x, d.x);
-	float x2 = min(b.x, c.x);
-	float y1 = max(a.y, b.y);
-	float y2 = min(c.y, d.y);
-	ofRectangle smallKinectROI = ofRectangle(ofPoint(max(x1, kinectROI.getLeft()), max(y1, kinectROI.getTop())), ofPoint(min(x2, kinectROI.getRight()), min(y2, kinectROI.getBottom())));
+	float x1 = std::max(a.x, d.x);
+	float x2 = std::min(b.x, c.x);
+	float y1 = std::max(a.y, b.y);
+	float y2 = std::min(c.y, d.y);
+	ofRectangle smallKinectROI = ofRectangle(ofPoint(std::max(x1, kinectROI.getLeft()), std::max(y1, kinectROI.getTop())), ofPoint(std::min(x2, kinectROI.getRight()), std::min(y2, kinectROI.getBottom())));
 	kinectROI = smallKinectROI;
 
 	kinectROI.standardize();
@@ -635,7 +684,9 @@ void KinectProjector::updateROIFromColorImage()
         while (threshold < 255){
             kinectColorImage.setROI(0, 0, kinectRes.x, kinectRes.y);
             thresholdedImage = kinectColorImage;
-            cvThreshold(thresholdedImage.getCvImage(), thresholdedImage.getCvImage(), threshold, 255, CV_THRESH_BINARY_INV);
+            cv::Mat threshMat = ofxCv::toCv(thresholdedImage);
+            cv::threshold(threshMat, threshMat, threshold, 255, cv::THRESH_BINARY_INV);
+            thresholdedImage.flagImageChanged();
             contourFinder.findContours(thresholdedImage, 12, kinectRes.x*kinectRes.y, 5, true);
             ofPolyline small = ofPolyline();
             for (int i = 0; i < contourFinder.nBlobs; i++) {
@@ -689,7 +740,9 @@ void KinectProjector::updateROIFromDepthImage(){
     } else if (ROICalibState == ROI_CALIBRATION_STATE_MOVE_UP) {
 	ofLogVerbose("KinectProjector") << "updateROIFromDepthImage(): ROI_CALIBRATION_STATE_MOVE_UP";
 		while (threshold < 255){
-            cvThreshold(thresholdedImage.getCvImage(), thresholdedImage.getCvImage(), 255-threshold, 255, CV_THRESH_TOZERO_INV);
+            cv::Mat threshMat = ofxCv::toCv(thresholdedImage);
+            cv::threshold(threshMat, threshMat, 255 - threshold, 255, cv::THRESH_TOZERO_INV);
+            thresholdedImage.flagImageChanged();
             thresholdedImage.updateTexture();
 //			SaveDepthDebugImageNative(thresholdedImage, counter++);
             contourFinder.findContours(thresholdedImage, 12, kinectRes.x*kinectRes.y, 5, true, false);
@@ -750,11 +803,14 @@ void KinectProjector::updateROIFromFile()
 	ofXml xml;
 	if (xml.load(settingsFile))
 	{
-		xml.setTo("KINECTSETTINGS");
-		kinectROI = xml.getValue<ofRectangle>("kinectROI");
-		setNewKinectROI();
-		ROICalibState = ROI_CALIBRATION_STATE_DONE;
-		return;
+		auto root = xml.getChild("KINECTSETTINGS");
+		if (root && root.getChild("kinectROI"))
+		{
+			kinectROI = ofFromString<ofRectangle>(root.getChild("kinectROI").getValue());
+			setNewKinectROI();
+			ROICalibState = ROI_CALIBRATION_STATE_DONE;
+			return;
+		}
 	}
 	ofLogVerbose("KinectProjector") << "updateROIFromFile(): could not read settings/kinectProjectorSettings.xml";
 	applicationState = APPLICATION_STATE_SETUP;
@@ -895,7 +951,8 @@ void KinectProjector::updateProjKinectAutoCalibration()
 			ofLogVerbose("KinectProjector") << "autoCalib(): Got frame " + ofToString(TemporalFrameCounter) + " / " + ofToString(TemporalFrameFilter.getBufferSize() + 3) + " for temporal filter";
 
 		// We want to have a buffer of images that are only focusing on one chess pattern
-		if (TemporalFrameCounter++ > TemporalFrameFilter.getBufferSize() + 3)
+		if (TemporalFrameFilter.isValid() && TemporalFrameFilter.getBufferSize() > 0 &&
+		    TemporalFrameCounter++ > TemporalFrameFilter.getBufferSize() + 3)
 		{
 			CalibrateNextPoint();
 			TemporalFrameCounter = 0;
@@ -904,8 +961,8 @@ void KinectProjector::updateProjKinectAutoCalibration()
 	else if (autoCalibState == AUTOCALIB_STATE_COMPUTE) 
 	{
         updateKinectGrabberROI(kinectROI); // Goes back to kinectROI and maxoffset
-        kinectgrabber.performInThread([this](KinectGrabber & kg) {
-            kg.setMaxOffset(this->maxOffset);
+        kinectgrabber.performInThread([mo = this->maxOffset](KinectGrabber & kg) {
+            kg.setMaxOffset(mo);
         });
         if (pairsKinect.size() == 0) {
             ofLogVerbose("KinectProjector") << "autoCalib(): Error: No points acquired !!" ;
@@ -967,16 +1024,25 @@ void KinectProjector::updateProjKinectAutoCalibration()
 // and comparing with calibration projector points
 double KinectProjector::ComputeReprojectionError(bool WriteFile)
 {
+	if (pairsKinect.empty() || pairsKinect.size() != pairsProjector.size())
+	{
+		return 1e9;
+	}
+
 	std::string oErrors = ofToDataPath(DebugFileOutDir + "CalibrationReprojectionErrors_" + GetTimeAndDateString() + ".txt", true);
 
 	double PError = 0;
 
-	for (int i = 0; i < pairsKinect.size(); i++)
+	for (size_t i = 0; i < pairsKinect.size(); i++)
 	{
 		ofVec4f wc = pairsKinect[i];
 		wc.w = 1;
 
 		ofVec4f screenPos = kinectProjMatrix*wc;
+		if (std::abs(screenPos.z) < 1e-6f)
+		{
+			return 1e9;
+		}
 		ofVec2f projectedPoint(screenPos.x / screenPos.z, screenPos.y / screenPos.z);
 		ofVec2f projP = pairsProjector[i];
 
@@ -984,19 +1050,21 @@ double KinectProjector::ComputeReprojectionError(bool WriteFile)
 
 		PError += D;
 	}
-	PError /= (double)pairsKinect.size();
+	PError /= static_cast<double>(pairsKinect.size());
 
 	if (WriteFile)
 	{
 		ensureParentDirectory(oErrors, false);
 		std::ofstream fost2(oErrors.c_str());
 
-		for (int i = 0; i < pairsKinect.size(); i++)
+		for (size_t i = 0; i < pairsKinect.size(); i++)
 		{
 			ofVec4f wc = pairsKinect[i];
 			wc.w = 1;
 
 			ofVec4f screenPos = kinectProjMatrix*wc;
+			if (std::abs(screenPos.z) < 1e-6f)
+				continue;
 			ofVec2f projectedPoint(screenPos.x / screenPos.z, screenPos.y / screenPos.z);
 			ofVec2f projP = pairsProjector[i];
 
@@ -1028,11 +1096,20 @@ void KinectProjector::CalibrateNextPoint()
 		// Current RGB frame - probably with rolling shutter problems
 		cvRgbImage = ofxCv::toCv(kinectColorImage.getPixels());
 
-		ofxCvGrayscaleImage tempImage;
+		unsigned char* filteredPixels = nullptr;
 		if (TemporalFilteringType == 0)
-			tempImage.setFromPixels(TemporalFrameFilter.getMedianFilteredImage(), kinectColorImage.width, kinectColorImage.height);
-		if (TemporalFilteringType == 1)
-			tempImage.setFromPixels(TemporalFrameFilter.getAverageFilteredColImage(), kinectColorImage.width, kinectColorImage.height);
+			filteredPixels = TemporalFrameFilter.getMedianFilteredImage();
+		else if (TemporalFilteringType == 1)
+			filteredPixels = TemporalFrameFilter.getAverageFilteredColImage();
+
+		if (!filteredPixels || kinectColorImage.width <= 0 || kinectColorImage.height <= 0)
+		{
+			ofLogWarning("KinectProjector") << "CalibrateNextPoint(): temporal color buffer not ready";
+			return;
+		}
+
+		ofxCvGrayscaleImage tempImage;
+		tempImage.setFromPixels(filteredPixels, kinectColorImage.width, kinectColorImage.height);
 		
 		ProcessChessBoardInput(tempImage);
 
@@ -1046,6 +1123,12 @@ void KinectProjector::CalibrateNextPoint()
 		cvGrayImage = ofxCv::toCv(tempImage.getPixels());
 
 		cv::Rect tempROI((int)kinectROI.x, (int)kinectROI.y,(int)kinectROI.width, (int)kinectROI.height);
+		tempROI &= cv::Rect(0, 0, cvGrayImage.cols, cvGrayImage.rows);
+		if (tempROI.width <= 0 || tempROI.height <= 0)
+		{
+			ofLogWarning("KinectProjector") << "CalibrateNextPoint(): invalid kinectROI for chessboard detection";
+			return;
+		}
 		cv::Mat cvGrayROI = cvGrayImage(tempROI);
 
 		cv::Size patternSize = cv::Size(chessboardX - 1, chessboardY - 1);
@@ -1071,7 +1154,7 @@ void KinectProjector::CalibrateNextPoint()
 			}
 
 			cornerSubPix(cvGrayImage, cvPoints, cv::Size(2, 2), cv::Size(-1, -1),   // Rasmus: changed search size to 2 from 11 - since this caused false findings
-				cv::TermCriteria(CV_TERMCRIT_EPS + CV_TERMCRIT_ITER, 30, 0.1));
+				cv::TermCriteria(cv::TermCriteria::EPS | cv::TermCriteria::MAX_ITER, 30, 0.1));
 
 			drawChessboardCorners(cvRgbImage, patternSize, cv::Mat(cvPoints), foundChessboard);
 
@@ -1094,8 +1177,11 @@ void KinectProjector::CalibrateNextPoint()
 			{
 				trials = 0;
 				currentCalibPts++;
-				ofPoint dispPt = ofPoint(projRes.x / 2, projRes.y / 2) + autoCalibPts[currentCalibPts]; // Compute next chessboard position
-				drawChessboard(dispPt.x, dispPt.y, chessboardSize); // We can now draw the next chess board
+				if (currentCalibPts < static_cast<int>(autoCalibPts.size()))
+				{
+					ofPoint dispPt = ofPoint(projRes.x / 2, projRes.y / 2) + autoCalibPts[currentCalibPts]; // Compute next chessboard position
+					drawChessboard(dispPt.x, dispPt.y, chessboardSize); // We can now draw the next chess board
+				}
 			}
 			else
 			{
@@ -1159,9 +1245,9 @@ void KinectProjector::updateProjKinectManualCalibration(){
     bool foundChessboard = findChessboardCorners(cvRgbImage, patternSize, cvPoints, chessFlags);
     if(foundChessboard) {
         cv::Mat gray;
-        cvtColor(cvRgbImage, gray, CV_RGB2GRAY);
+        cvtColor(cvRgbImage, gray, cv::COLOR_RGB2GRAY);
         cornerSubPix(gray, cvPoints, cv::Size(11, 11), cv::Size(-1, -1),
-                     cv::TermCriteria(CV_TERMCRIT_EPS + CV_TERMCRIT_ITER, 30, 0.1));
+                     cv::TermCriteria(cv::TermCriteria::EPS | cv::TermCriteria::MAX_ITER, 30, 0.1));
         drawChessboardCorners(cvRgbImage, patternSize, cv::Mat(cvPoints), foundChessboard);
     }
 }
@@ -1233,8 +1319,8 @@ void KinectProjector::updateMaxOffset(){
     maxOffsetBack = maxOffset;
     // Update max Offset
     ofLogVerbose("KinectProjector") << "updateMaxOffset(): maxOffset" << maxOffset ;
-    kinectgrabber.performInThread([this](KinectGrabber & kg) {
-        kg.setMaxOffset(this->maxOffset);
+    kinectgrabber.performInThread([mo = this->maxOffset](KinectGrabber & kg) {
+        kg.setMaxOffset(mo);
     });
 }
 
@@ -1270,13 +1356,14 @@ void KinectProjector::askToFlattenSand(){
     fboProjWindow.begin();
     ofBackground(255);
     fboProjWindow.end();
+    projFboHasContent = true;
     confirmModal->setMessage("Please flatten the sand surface.");
     confirmModal->show();
     waitingForFlattenSand = true;
 }
 
 void KinectProjector::drawProjectorWindow(){
-    if (fboProjWindow.isAllocated()) {
+    if (projFboHasContent && fboProjWindow.isAllocated()) {
         fboProjWindow.getTexture().draw(0, 0);
     }
 }
@@ -1295,8 +1382,10 @@ void KinectProjector::drawMainWindow(float x, float y, float width, float height
 
 	if (displayGui)
 	{
-		gui->draw();
-		StatusGUI->draw();
+		if (gui)
+			gui->draw();
+		if (StatusGUI)
+			StatusGUI->draw();
 	}
 }
 
@@ -1328,6 +1417,7 @@ void KinectProjector::drawChessboard(int x, int y, int chessboardSize) {
     }
     ofSetColor(255);
     fboProjWindow.end();
+    projFboHasContent = true;
 }
 
 void KinectProjector::drawGradField()
@@ -1362,7 +1452,7 @@ void KinectProjector::drawArrow(ofVec2f projectedPoint, ofVec2f v1)
     ofFill();
     ofPushMatrix();
     ofTranslate(projectedPoint);
-    ofRotate(angle);
+    ofRotateDeg(angle);
     ofSetColor(255,0,0,255);
     ofDrawLine(0, 0, length, 0);
     ofDrawLine(length, 0, length-7, 5);
@@ -1394,6 +1484,8 @@ ofVec2f KinectProjector::worldCoordToProjCoord(ofVec3f vin)
     ofVec4f wc = vin;
     wc.w = 1;
     ofVec4f screenPos = kinectProjMatrix*wc;
+    if (std::abs(screenPos.z) < 1e-6f)
+        return ofVec2f(0.0f, 0.0f);
     ofVec2f projectedPoint(screenPos.x/screenPos.z, screenPos.y/screenPos.z);
     return projectedPoint;
 }
@@ -1442,6 +1534,12 @@ ofVec3f KinectProjector::kinectCoordToWorldCoord(float x, float y) // x, y in ki
 
 ofVec2f KinectProjector::worldCoordTokinectCoord(ofVec3f wc)
 {
+	if (std::abs(wc.z) < 1e-6f ||
+	    std::abs(kinectWorldMatrix(0, 0)) < 1e-6f ||
+	    std::abs(kinectWorldMatrix(1, 1)) < 1e-6f)
+	{
+		return ofVec2f(0.0f, 0.0f);
+	}
 	float x = (wc.x / wc.z - kinectWorldMatrix(0, 3)) / kinectWorldMatrix(0, 0);
 	float y = (wc.y / wc.z - kinectWorldMatrix(1, 3)) / kinectWorldMatrix(1, 1);
 	return ofVec2f(x, y);
@@ -1465,6 +1563,8 @@ float KinectProjector::elevationAtKinectCoord(float x, float y) // x, y in kinec
 
 float KinectProjector::elevationToKinectDepth(float elevation, float x, float y) // x, y in kinect pixel coordinate
 {
+    if (std::abs(basePlaneEq.z) < 1e-6f)
+        return 0.0f;
     ofVec4f wc = kinectCoordToWorldCoord(x, y);
     wc.z = 0;
     wc.w = 1;
@@ -1623,8 +1723,11 @@ void KinectProjector::startApplication()
 	autoCalibState = AUTOCALIB_STATE_DONE;
 	drawKinectColorView = false;
 	drawKinectView = false;
-	gui->getToggle("Draw kinect color view")->setChecked(drawKinectColorView);
-	gui->getToggle("Draw kinect depth view")->setChecked(drawKinectView);
+	if (gui)
+	{
+		gui->getToggle("Draw kinect color view")->setChecked(drawKinectColorView);
+		gui->getToggle("Draw kinect depth view")->setChecked(drawKinectView);
+	}
 	updateStatusGUI();
 }
 
@@ -1771,9 +1874,12 @@ void KinectProjector::StartManualROIDefinition()
 
 void KinectProjector::ResetSeaLevel()
 {
-	gui->getSlider("Tilt X")->setValue(0);
-	gui->getSlider("Tilt Y")->setValue(0);
-	gui->getSlider("Vertical offset")->setValue(0);
+	if (gui)
+	{
+		gui->getSlider("Tilt X")->setValue(0);
+		gui->getSlider("Tilt Y")->setValue(0);
+		gui->getSlider("Vertical offset")->setValue(0);
+	}
 	basePlaneNormal = basePlaneNormalBack;
 	basePlaneOffset = basePlaneOffsetBack;
 	basePlaneEq = getPlaneEquation(basePlaneOffset, basePlaneNormal);
@@ -1786,6 +1892,7 @@ void KinectProjector::showROIonProjector(bool show)
 	fboProjWindow.begin();
 	ofClear(255, 255, 255, 0);
 	fboProjWindow.end();
+	projFboHasContent = show;
 }
 
 bool KinectProjector::getDumpDebugFiles()
@@ -1867,8 +1974,8 @@ void KinectProjector::onSliderEvent(ofxDatGuiSliderEvent e){
     } else if (e.target->is("Ceiling")){
         maxOffset = maxOffsetBack-e.value;
         ofLogVerbose("KinectProjector") << "onSliderEvent(): maxOffset" << maxOffset ;
-        kinectgrabber.performInThread([this](KinectGrabber & kg) {
-            kg.setMaxOffset(this->maxOffset);
+        kinectgrabber.performInThread([mo = this->maxOffset](KinectGrabber & kg) {
+            kg.setMaxOffset(mo);
         });
     } else if(e.target->is("Averaging")){
         numAveragingSlots = e.value;
@@ -1886,11 +1993,6 @@ void KinectProjector::onConfirmModalEvent(ofxModalEvent e)
     }  
 	else if (e.type == ofxModalEvent::HIDDEN)
 	{
-		if (!kinectOpened)
-		{
-			confirmModal->setMessage("Still no connection to Kinect. Please check that the kinect is (1) connected, (2) powerer and (3) not used by another application.");
-			confirmModal->show();
-		}
 		ofLogVerbose("KinectProjector") << "Confirm modal window is closed" ;
     }   
 	else if (e.type == ofxModalEvent::CANCEL)
@@ -1968,21 +2070,26 @@ bool KinectProjector::loadSettings(){
     ofXml xml;
     if (!xml.load(settingsFile))
         return false;
-    xml.setTo("KINECTSETTINGS");
-    kinectROI = xml.getValue<ofRectangle>("kinectROI");
-    basePlaneNormalBack = xml.getValue<ofVec3f>("basePlaneNormalBack");
+    auto root = xml.getChild("KINECTSETTINGS");
+    if (!root)
+        return false;
+    kinectROI = ofFromString<ofRectangle>(root.getChild("kinectROI").getValue());
+    basePlaneNormalBack = ofFromString<ofVec3f>(root.getChild("basePlaneNormalBack").getValue());
     basePlaneNormal = basePlaneNormalBack;
-    basePlaneOffsetBack = xml.getValue<ofVec3f>("basePlaneOffsetBack");
+    basePlaneOffsetBack = ofFromString<ofVec3f>(root.getChild("basePlaneOffsetBack").getValue());
     basePlaneOffset = basePlaneOffsetBack;
-    basePlaneEq = xml.getValue<ofVec4f>("basePlaneEq");
-    maxOffsetBack = xml.getValue<float>("maxOffsetBack");
+    basePlaneEq = ofFromString<ofVec4f>(root.getChild("basePlaneEq").getValue());
+    maxOffsetBack = root.getChild("maxOffsetBack").getFloatValue();
     maxOffset = maxOffsetBack;
-    spatialFiltering = xml.getValue<bool>("spatialFiltering");
-    followBigChanges = xml.getValue<bool>("followBigChanges");
-    numAveragingSlots = xml.getValue<int>("numAveragingSlots");
-	doInpainting = xml.getValue<bool>("OutlierInpainting", false);
-	doFullFrameFiltering = xml.getValue<bool>("FullFrameFiltering", false);
-	isInverted = xml.getValue<bool>("Inverted", false);
+    spatialFiltering = root.getChild("spatialFiltering").getBoolValue();
+    followBigChanges = root.getChild("followBigChanges").getBoolValue();
+    numAveragingSlots = std::max(1, root.getChild("numAveragingSlots").getIntValue());
+	auto inpNode = root.getChild("OutlierInpainting");
+	doInpainting = inpNode ? inpNode.getBoolValue() : false;
+	auto ffNode = root.getChild("FullFrameFiltering");
+	doFullFrameFiltering = ffNode ? ffNode.getBoolValue() : false;
+	auto invNode = root.getChild("Inverted");
+	isInverted = invNode ? invNode.getBoolValue() : false;
 	if (gui != nullptr) {
 		ofxDatGuiToggle* invToggle = gui->getToggle("Inverted");
 		if (invToggle != nullptr) {
@@ -1998,20 +2105,18 @@ bool KinectProjector::saveSettings()
     ensureParentDirectory(settingsFile, true);
 
     ofXml xml;
-    xml.addChild("KINECTSETTINGS");
-    xml.setTo("KINECTSETTINGS");
-    xml.addValue("kinectROI", kinectROI);
-    xml.addValue("basePlaneNormalBack", basePlaneNormalBack);
-    xml.addValue("basePlaneOffsetBack", basePlaneOffsetBack);
-    xml.addValue("basePlaneEq", basePlaneEq);
-    xml.addValue("maxOffsetBack", maxOffsetBack);
-    xml.addValue("spatialFiltering", spatialFiltering);
-    xml.addValue("followBigChanges", followBigChanges);
-    xml.addValue("numAveragingSlots", numAveragingSlots);
-	xml.addValue("OutlierInpainting", doInpainting);
-	xml.addValue("FullFrameFiltering", doFullFrameFiltering);
-	xml.addValue("Inverted", isInverted);
-	xml.setToParent();
+    auto root = xml.appendChild("KINECTSETTINGS");
+    root.appendChild("kinectROI").set(ofToString(kinectROI));
+    root.appendChild("basePlaneNormalBack").set(ofToString(basePlaneNormalBack));
+    root.appendChild("basePlaneOffsetBack").set(ofToString(basePlaneOffsetBack));
+    root.appendChild("basePlaneEq").set(ofToString(basePlaneEq));
+    root.appendChild("maxOffsetBack").set(maxOffsetBack);
+    root.appendChild("spatialFiltering").set(spatialFiltering);
+    root.appendChild("followBigChanges").set(followBigChanges);
+    root.appendChild("numAveragingSlots").set(numAveragingSlots);
+	root.appendChild("OutlierInpainting").set(doInpainting);
+	root.appendChild("FullFrameFiltering").set(doFullFrameFiltering);
+	root.appendChild("Inverted").set(isInverted);
     bool ok = xml.save(settingsFile);
     if (!ok) {
         ofLogError("KinectProjector") << "Failed to save settings to " << ofToDataPath(settingsFile, true);
@@ -2063,8 +2168,16 @@ void KinectProjector::ProcessChessBoardInput(ofxCvGrayscaleImage& image)
 
 void KinectProjector::CheckAndNormalizeKinectROI()
 {
+	kinectROI.standardize();
 	bool fixed = false;
+	const float maxResX = std::max(2.0f, kinectRes.x);
+	const float maxResY = std::max(2.0f, kinectRes.y);
 	if (kinectROI.x < 0)
+	{
+		fixed = true;
+		kinectROI.x = 0;
+	}
+	else if (kinectROI.x >= maxResX - 1)
 	{
 		fixed = true;
 		kinectROI.x = 0;
@@ -2074,15 +2187,30 @@ void KinectProjector::CheckAndNormalizeKinectROI()
 		fixed = true;
 		kinectROI.y = 0;
 	}
-	if (kinectROI.x + kinectROI.width >= kinectRes.x)
+	else if (kinectROI.y >= maxResY - 1)
 	{
 		fixed = true;
-		kinectROI.width = kinectRes.x - 1 - kinectROI.x;
+		kinectROI.y = 0;
 	}
-	if (kinectROI.y + kinectROI.height >= kinectRes.y)
+	if (kinectROI.width < 1)
 	{
 		fixed = true;
-		kinectROI.height = kinectRes.y - 1 - kinectROI.y;
+		kinectROI.width = maxResX - 1 - kinectROI.x;
+	}
+	if (kinectROI.height < 1)
+	{
+		fixed = true;
+		kinectROI.height = maxResY - 1 - kinectROI.y;
+	}
+	if (kinectROI.x + kinectROI.width >= maxResX)
+	{
+		fixed = true;
+		kinectROI.width = std::max(1.0f, maxResX - 1 - kinectROI.x);
+	}
+	if (kinectROI.y + kinectROI.height >= maxResY)
+	{
+		fixed = true;
+		kinectROI.height = std::max(1.0f, maxResY - 1 - kinectROI.y);
 	}
 	
 	if (fixed)
@@ -2215,13 +2343,18 @@ void KinectProjector::SaveKinectColorImage()
 
 	if (TemporalFrameFilter.isValid())
 	{
-		ofxCvGrayscaleImage tempImage;
-//		tempImage.allocate(kinectColorImage.width, kinectColorImage.height);
+		unsigned char* filteredPixels = nullptr;
 		if (TemporalFilteringType == 0)
-			tempImage.setFromPixels(TemporalFrameFilter.getMedianFilteredImage(), kinectColorImage.width, kinectColorImage.height);
-		if (TemporalFilteringType == 1)
-			tempImage.setFromPixels(TemporalFrameFilter.getAverageFilteredColImage(), kinectColorImage.width, kinectColorImage.height);
-		ofSaveImage(tempImage.getPixels(), MedianOutName);
+			filteredPixels = TemporalFrameFilter.getMedianFilteredImage();
+		else if (TemporalFilteringType == 1)
+			filteredPixels = TemporalFrameFilter.getAverageFilteredColImage();
+
+		if (filteredPixels && kinectColorImage.width > 0 && kinectColorImage.height > 0)
+		{
+			ofxCvGrayscaleImage tempImage;
+			tempImage.setFromPixels(filteredPixels, kinectColorImage.width, kinectColorImage.height);
+			ofSaveImage(tempImage.getPixels(), MedianOutName);
+		}
 	}
 
 }

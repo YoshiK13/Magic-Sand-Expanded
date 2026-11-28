@@ -75,7 +75,9 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
 #### Compiling from Source:
 1. Install **openFrameworks 0.12.1** for Visual Studio and clone the required addons (`ofxCv`, `ofxParagraph`, `ofxDatGui`, `ofxModal`) into `OF_ROOT/addons/`.
 2. Run the PowerShell addon patcher (`patches/patch_addons_of012.ps1`) to apply C++17 / OpenCV 4 / K4W Kinect fixes to `OF_ROOT/addons/`.
-3. Open [Magic-Sand.sln](Magic-Sand.sln) using **Visual Studio 2022** (toolset `v143`, C++17) — or regenerate project files cleanly with the openFrameworks Project Generator.
+3. Open [Magic-Sand.sln](Magic-Sand.sln) using **Visual Studio 2022** (**x64** platform, toolset `v143`, C++17; Win32 is unsupported in openFrameworks 0.12.1) — or regenerate project files cleanly with the openFrameworks Project Generator.
+
+*Note on Data Persistence:* If Magic Sand is installed into a read-only location (such as `Program Files`), mutable settings and calibration files are automatically redirected to `%APPDATA%\Magic-Sand\data\`.
 
 ---
 
@@ -86,8 +88,10 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
 2. Connect your Kinect (with AC power) and projector.
 3. Launch `Magic Sand.app`.
 
+*Note on Data Persistence:* If the `.app` bundle's `data/` directory is read-only (e.g., `/Applications` or App Translocation), mutable settings and calibration files are automatically stored in `~/Library/Application Support/Magic-Sand/data/`.
+
 #### Compiling from Source:
-- Run `patches/patch_addons_of012.sh <OF_ROOT>/addons` and open [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) with Xcode configured with **openFrameworks 0.12.1** (`MACOSX_DEPLOYMENT_TARGET >= 10.15`).
+- Run `patches/patch_addons_of012.sh <OF_ROOT>/addons` and open [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) (configured for C++17, `MACOSX_DEPLOYMENT_TARGET >= 10.15`) or regenerate with the openFrameworks 0.12.1 Project Generator for Apple Silicon / Universal macOS targets.
 - Grant camera permissions when prompted under **System Settings > Privacy & Security > Camera** (`NSCameraUsageDescription` is included in `openFrameworks-Info.plist`).
 
 ---
@@ -95,6 +99,11 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
 ### Linux
 
 This repository provides a modern **AppImage** pipeline (`./build_linux.sh`) built on **openFrameworks 0.12.1 (GLFW 3.3 + OpenGL 3.2 Core + GL2 fallback)** with dual-window rendering, USB/udev auto-configuration, and persistent user data storage.
+
+#### Prerequisites:
+- **glibc >= 2.35** (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch Linux or derivatives).
+- Host **`libusb-1.0-0`** installed (`sudo apt install libusb-1.0-0`).
+- **`libfuse2`** to execute the AppImage directly, or run with `--appimage-extract-and-run` on systems without FUSE.
 
 #### 1. Running via Standalone AppImage:
 ```bash
@@ -106,7 +115,9 @@ Available launcher options:
 - `--gpu=auto|nvidia|mesa|software`: Select active OpenGL/GLX provider or software rasterizer.
 - `--gl2`: Force legacy OpenGL 2.1 compatibility renderer instead of GL 3.2 Core.
 - `--wayland`: Use native Wayland backend instead of XWayland/X11 (X11/XWayland is default for multi-monitor projector placement).
-- `--diagnostics`: Print GPU, display session, USB/Kinect kernel state (`usbfs_memory_mb`, `gspca_kinect`, `lsusb`), and `ldd` shared library checks, then exit.
+- `--setup` / `--setup-kinect`: Install/update Kinect udev rules, kernel module blacklist, and 128 MB USB kernel buffer.
+- `--uninstall` / `--uninstall-kinect`: Remove Kinect udev rules and USB kernel buffer config.
+- `--diagnostics`: Print GPU, display session, USB/Kinect kernel state (`usbfs_memory_mb`, `gspca_kinect`, `power/control`, `lsusb`), and `ldd` shared library checks, then exit.
 
 #### 2. Kinect Driver, Blacklist & Kernel USB Buffer Configuration:
 Kinect v1 (Xbox 360 Model 1414 & K4W Model 1473) requires udev rules, blacklisting the conflicting `gspca_kinect` kernel module, disabling USB autosuspend on the parent hub, and expanding `usbfs_memory_mb` to **128 MB** to prevent isochronous frame drops:
@@ -222,11 +233,8 @@ The goal is to shape a sand island that matches a randomly assigned target islan
 - Shape a large island in the middle of the sandbox (you have 30 seconds). It must **not** touch the edges of the box.
 - The software checks if an island was detected. If not, you are prompted to try again.
 - An island name is announced (e.g., *Australia*), displaying a reference preview.
-- After 30 seconds, the software matches your sand island contour against the target ground truth and displays an intermediate similarity score.
-- You have 1 minute to reshape and refine your island's coastline.
-- Another intermediate score is shown.
-- You have a final 30 seconds to finalize your island.
-- A final score is computed and compared against the high score table.
+- You have **3 minutes (180 seconds)** to sculpt and refine your island's coastline; at any moment you can press <kbd>Space</kbd> to run an intermediate contour match and check your current similarity score.
+- When time runs out, a final score is computed and compared against the high score table.
 
 *This game was featured at an educational event on the Danish Island of Bornholm, as seen in this [demonstration video](https://www.youtube.com/watch?v=dDMrxtH1hyU).*  
 *(Developed primarily by Rasmus R. Paulsen).*
@@ -253,7 +261,7 @@ The game will automatically load and include the new island in its random rotati
 ### 2. The Sandimals (2-Player Competitive Game)
 
 In this game, the sandbox is divided into two halves. Each player is only allowed to move sand on their own half:
-- **Objective:** Collect as much **food** and as many **skins** as possible within **5 minutes**.
+- **Objective:** Collect as much **food** and as many **skins** as possible within **3 minutes (180 seconds)**.
 - **Skins:** Earned by having rabbits living on your side of the land. More rabbits yield more skins per second.
 - **Food:** Earned by having fish swimming in water on your side. Larger fish yield more food per second.
 
@@ -263,7 +271,7 @@ Start the game with <kbd>f</kbd> or <kbd>r</kbd> (Standard difficulty), or press
 
 #### Fish Behavior:
 - Light gray body.
-- Fixed count (10, 20, or 30 depending on difficulty).
+- Fixed count (**5, 15, 30, or 50** depending on difficulty levels 0–3).
 - Swim speed depends on their size; they travel in flocks.
 - Flee from predators (their center turns **red** when fleeing).
 - Finite lifespan (their center turns **gray** when near death).
@@ -272,7 +280,7 @@ Start the game with <kbd>f</kbd> or <kbd>r</kbd> (Standard difficulty), or press
 - If stranded on dry land, they wiggle downhill searching for water.
 
 #### Shark Behavior:
-- White body; exactly 2 sharks exist in the sandbox.
+- White body; **0, 1, or 2** sharks depending on difficulty levels 0–3 (`0` at Beginner, `1` at Novice, `2` at Standard/Expert).
 - Move slowly with a **white** belly when well-fed.
 - Belly turns **black** when hungry.
 - Belly turns **red** when actively hunting (swimming rapidly).
@@ -281,7 +289,7 @@ Start the game with <kbd>f</kbd> or <kbd>r</kbd> (Standard difficulty), or press
 - If stranded on land, they seek downwards towards water.
 
 #### Rabbit Behavior:
-- Fixed count (4, 6, or 10 depending on level).
+- Fixed count (**1, 3, 6, or 10** depending on difficulty levels 0–3).
 - Hop and stop across dry land.
 
 *Interactive Tip:* Players can gently cup their hands like a bowl to pick up and move fish and sharks across the sandbox.  
@@ -325,13 +333,13 @@ In an openFrameworks application, setup and render loops are connected as follow
 ```cpp
 std::shared_ptr<ofAppBaseWindow> projWindow;
 std::shared_ptr<KinectProjector> kinectProjector;
-SandSurfaceRenderer* sandSurfaceRenderer;
+std::unique_ptr<SandSurfaceRenderer> sandSurfaceRenderer;
 
 void ofApp::setup() {
     kinectProjector = std::make_shared<KinectProjector>(projWindow);
     kinectProjector->setup(true);
 
-    sandSurfaceRenderer = new SandSurfaceRenderer(kinectProjector, projWindow);
+    sandSurfaceRenderer = std::make_unique<SandSurfaceRenderer>(kinectProjector, projWindow);
     sandSurfaceRenderer->setup(true);
 }
 
@@ -341,12 +349,11 @@ void ofApp::update() {
 }
 
 void ofApp::drawProjWindow(ofEventArgs &args) {
-    kinectProjector->drawProjectorWindow();
-    
-    if (!kinectProjector->isCalibrating()) {
+    if (kinectProjector->GetApplicationState() != KinectProjector::APPLICATION_STATE_CALIBRATING) {
         sandSurfaceRenderer->drawProjectorWindow();
         fboVehicles.draw(0, 0);
     }
+    kinectProjector->drawProjectorWindow();
 }
 ```
 
@@ -384,17 +391,16 @@ ofVec2f gradientAtKinectCoord(float x, float y); // Slope of the sand surface
 
 #### 3. State & Getter Functions
 ```cpp
-bool isCalibrating();
+Application_state GetApplicationState(); // IDLE, SETUP, CALIBRATING, RUNNING
 bool isCalibrated();
 bool isImageStabilized();
 bool isBasePlaneUpdated();
-bool isROIUpdated();
 bool isCalibrationUpdated();
 
 ofRectangle getKinectROI();
 ofVec2f getKinectRes();
 ofVec3f getBasePlaneNormal();
-float getBasePlaneOffset();
+ofVec3f getBasePlaneOffset();
 ```
 
 ---
@@ -423,10 +429,10 @@ This project is licensed under the **GNU General Public License v2.0 (GPL-2.0)**
 ## Changelog
 
 ### [2.0.0] - openFrameworks 0.12.1 Modernization, Multi-GPU & QA Remediation
-- Upgraded codebase from openFrameworks 0.9.3 to **openFrameworks 0.12.1** (C++17, GLFW 3.3, OpenGL 3.2 Core GLSL 150 with `--gl2` fallback, `pugixml` `ofXml`, and OpenCV 4).
-- Upgraded Linux AppImage build pipeline to Ubuntu 22.04 with GLVND multi-GPU launcher options (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--wayland`, `--diagnostics`), and immutable shader/theme/font asset syncing across upgrades.
-- Hardened `KinectGrabber` threading & USB stability: eliminated use-after-move depth buffer corruption and spin-loop 100% CPU usage, fixed `applySpaceFilter()` heap overflow and inpainting bugs, moved Kinect connection + 5s frame watchdog off the main UI thread, and added `gspca_kinect` blacklisting, K4W audio PIDs, USB hub autosuspend disabling, `auto_detach_kernel_driver`, and **128 MB** `usbfs_memory_mb` setup.
-- Performance & reliability improvements: migrated sandbox surface mesh to `ofVboMesh` with dirty-flag shader updates, fixed leaks/OOB/div-by-zero across `SandSurfaceRenderer`, `ColorMap`, `TemporalFrameFilter`, `KinectProjector`, and game controllers, and updated VS2022 (`v143`), Xcode (`10.15+` + camera permission key), and Windows PowerShell addon patching (`patches/patch_addons_of012.ps1`).
+- Upgraded codebase from openFrameworks 0.9.3 to **openFrameworks 0.12.1** (C++17/C++20, GLFW 3.3, OpenGL 3.2 Core GLSL 150 with `--gl2` fallback, `pugixml` `ofXml`, and OpenCV 4).
+- Upgraded Linux AppImage build pipeline to Ubuntu 22.04 with pinned addon SHAs, purged `libgomp`/GL/X11/libstdc++/libusb host libraries, GLVND multi-GPU launcher options (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--wayland`, `--setup-kinect`, `--uninstall-kinect`, `--diagnostics`), and automatic shader/theme/font asset syncing across upgrades.
+- Hardened NVIDIA dual-window stability & Kinect/USB resilience: added OpenGL `GLsync` fences between FBO updates and projector redraws, disabled `__GL_THREADED_OPTIMIZATIONS` by default, eliminated `KinectGrabber` use-after-move and 100% CPU spin-loops, fixed `applySpaceFilter()` heap overflow and inpainting, added clean `reinitKinect()` + startup/stall watchdog off the main UI thread, PulseAudio/ModemManager udev ignores for K4W audio subdevices, parent USB hub autosuspend disabling, `libusb_set_auto_detach_kernel_driver`, and **128 MB** `usbfs_memory_mb` setup.
+- Performance, precision & packaging improvements: migrated sandbox mesh rendering to `ofVboMesh`, upgraded the contour-line FBO to `GL_R16F` on GL 3.2 Core, optimized island matching (coarse-to-fine 5°/1° search) and Boids flocking, skipped empty FBO clears/draws when idle, fixed OOB/leak/div-by-zero bugs across controllers and shaders, added Windows/macOS mutable user data fallback, and cleaned VS2022 (`x64`, `v143`) and Xcode (`10.15+`, C++17, universal/Apple Silicon) project files.
 
 ### Modern Linux & Portability Enhancements
 - Added standalone x86_64 AppImage build pipeline with glibc 2.23+ backwards compatibility (on Phase 1 OF 0.9.3 branch `feat/universal-gpu-compat`).

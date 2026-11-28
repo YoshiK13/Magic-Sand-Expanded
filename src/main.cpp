@@ -25,9 +25,11 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
-const std::string MagicSandVersion = "2.0.0-dev";
+const std::string MagicSandVersion = "2.0.0";
 
 bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 	int count;
@@ -49,11 +51,14 @@ bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 		
 		if (windowsNum == 0)
 		{
-			// Make main window almost full screen - but just a bit of space around to be able to grab other windows
-			settings.setSize(
-				std::max(1, (int)(desktopMode->width * 4.0 / 5.0)),
-				std::max(1, (int)(desktopMode->height * 4.0 / 5.0))
-			);
+			// Make main window almost full screen - centered on monitor 0 even across multi-monitor/TwinView desktops
+			const int winW = std::max(1, (int)(desktopMode->width * 4.0 / 5.0));
+			const int winH = std::max(1, (int)(desktopMode->height * 4.0 / 5.0));
+			settings.setSize(winW, winH);
+			settings.setPosition(ofVec2f(
+				xM + (desktopMode->width - winW) / 2,
+				yM + (desktopMode->height - winH) / 2
+			));
 		}
 		else
 		{
@@ -62,9 +67,8 @@ bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 				std::max(1, desktopMode->width),
 				std::max(1, desktopMode->height)
 			);
+			settings.setPosition(ofVec2f(xM, yM));
 		}
-
-		settings.setPosition(ofVec2f(xM, yM));
 
 		return true;
 	}
@@ -102,6 +106,58 @@ int main(int argc, char* argv[]) {
 			std::cerr << "[Magic-Sand] Warning: OF_DATA_PATH is not an accessible directory: " << envDataPath << std::endl;
 		}
 	}
+#if defined(_WIN32) || defined(__APPLE__)
+	else {
+		std::error_code ec;
+		std::filesystem::path defaultData(ofToDataPath("", true));
+		bool defaultWritable = false;
+		if (!defaultData.empty() && std::filesystem::exists(defaultData, ec)) {
+			std::filesystem::path probe = defaultData / ".ms_write_test";
+			{
+				std::ofstream probeOut(probe);
+				if (probeOut.is_open()) {
+					defaultWritable = true;
+				}
+			}
+			if (defaultWritable) {
+				std::filesystem::remove(probe, ec);
+			}
+		}
+		if (!defaultWritable) {
+			std::filesystem::path userDataDir;
+#ifdef _WIN32
+			const char* appData = getenv("APPDATA");
+			if (!appData || appData[0] == '\0') {
+				appData = getenv("LOCALAPPDATA");
+			}
+			if (appData && appData[0] != '\0') {
+				userDataDir = std::filesystem::path(appData) / "Magic-Sand" / "data";
+			}
+#elif defined(__APPLE__)
+			const char* home = getenv("HOME");
+			if (home && home[0] != '\0') {
+				userDataDir = std::filesystem::path(home) / "Library" / "Application Support" / "Magic-Sand" / "data";
+			}
+#endif
+			if (!userDataDir.empty()) {
+				std::filesystem::create_directories(userDataDir, ec);
+				if (!ec && std::filesystem::exists(defaultData, ec)) {
+					std::filesystem::copy(
+						defaultData,
+						userDataDir,
+						std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing,
+						ec
+					);
+				}
+				if (std::filesystem::exists(userDataDir, ec)) {
+					std::string p = ofFilePath::addTrailingSlash(userDataDir.string());
+					ofSetDataPathRoot(p);
+					std::cout << "[Magic-Sand] Redirected mutable data directory to: " << p << std::endl;
+				}
+			}
+		}
+	}
+#endif
 
 	ofGLFWWindowSettings settings;
 	if (useLegacyGL2) {
@@ -129,7 +185,7 @@ int main(int argc, char* argv[]) {
 	                         << " | ProgrammableRenderer: " << (ofIsGLProgrammableRenderer() ? "yes" : "no");
     
 	setWindowDimensions(settings, 0);
-	mainWindow->setWindowPosition(ofGetScreenWidth() / 2 - settings.getWidth() / 2, ofGetScreenHeight() / 2 - settings.getHeight() / 2);
+	mainWindow->setWindowPosition(settings.getPosition().x, settings.getPosition().y);
 	mainWindow->setWindowShape(settings.getWidth(), settings.getHeight());
     
 	setWindowDimensions(settings, 1);

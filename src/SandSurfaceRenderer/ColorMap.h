@@ -43,7 +43,7 @@ public:
     };
     
     ColorMap(void)
-    :numEntries(512){
+    :numEntries(512), min(0.0), max(0.0){
     }
     
     bool setKeys(std::vector<ofColor> colorkeys, std::vector<double> heightkeys); // Set keys

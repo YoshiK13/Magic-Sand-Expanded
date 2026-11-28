@@ -344,6 +344,7 @@ private:
 	ofVec2f                     ROIStartPoint;
 	ofVec2f                     ROICurrentPoint;
 	bool                        doShowROIonProjector;
+	bool                        projFboHasContent;
 
     // Base plane
     ofVec3f basePlaneNormal, basePlaneNormalBack;

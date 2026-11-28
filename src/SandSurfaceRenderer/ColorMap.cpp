@@ -83,11 +83,17 @@ bool ColorMap::scaleRange(float factor)
 }
 
 bool ColorMap::setColorKey(int key, ofColor color){
+    if (key < 0 || key >= static_cast<int>(heightMapKeys.size())) {
+        return false;
+    }
     heightMapKeys[key].color = color;
     return updateColormap();
 }
 
 bool ColorMap::setHeightKey(int key, float height){
+    if (key < 0 || key >= static_cast<int>(heightMapKeys.size())) {
+        return false;
+    }
     heightMapKeys[key].height = height;
     
     std::sort(heightMapKeys.begin(), heightMapKeys.end());
@@ -108,6 +114,9 @@ bool ColorMap::addKey(ofColor color, float height){
 }
 
 bool ColorMap::removeKey(int key){
+    if (heightMapKeys.size() <= 2 || key < 0 || key >= static_cast<int>(heightMapKeys.size())) {
+        return false;
+    }
     heightMapKeys.erase(heightMapKeys.begin()+key);
     min = heightMapKeys.front().height;
     max = heightMapKeys.back().height;
@@ -115,6 +124,10 @@ bool ColorMap::removeKey(int key){
 }
 
 bool ColorMap::swapKeys(int k1, int k2){
+    if (k1 < 0 || k1 >= static_cast<int>(heightMapKeys.size()) ||
+        k2 < 0 || k2 >= static_cast<int>(heightMapKeys.size())) {
+        return false;
+    }
     ofColor tmp = heightMapKeys[k1].color;
     heightMapKeys[k1].color = heightMapKeys[k2].color;
     heightMapKeys[k2].color = tmp;
@@ -162,11 +175,12 @@ bool ColorMap::loadFile(string filename) {
         return false;
     }
 
-    if (heightMapKeys.empty()) {
-        ofLogError("ColorMap") << "No keys found in colormap file: " << filename;
+    if (heightMapKeys.size() < 2) {
+        ofLogError("ColorMap") << "Insufficient keys (<2) in colormap file: " << filename;
         return false;
     }
 
+    std::sort(heightMapKeys.begin(), heightMapKeys.end());
     min = heightMapKeys.front().height;
     max = heightMapKeys.back().height;
     

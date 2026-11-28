@@ -57,11 +57,13 @@ void main()
     
     /* Take into account baseplane orientation and location: */
     float elevation = dot(basePlaneEq,vertexCcx);
-    depthfrag = (elevation-contourLineFboTransformation.y)/contourLineFboTransformation.x;
+    float invScale = (abs(contourLineFboTransformation.x) > 1e-6) ? (1.0 / contourLineFboTransformation.x) : 0.0;
+    depthfrag = (elevation - contourLineFboTransformation.y) * invScale;
     
     /* Transform vertex to proj coordinates: */
     vec4 screenPos = kinectProjMatrix * vertexCcx;
-    vec4 projectedPoint = screenPos / screenPos.z;
+    float invZ = (abs(screenPos.z) > 1e-6) ? (1.0 / screenPos.z) : 0.0;
+    vec4 projectedPoint = screenPos * invZ;
     
     projectedPoint.z = 0;
     projectedPoint.w = 1;

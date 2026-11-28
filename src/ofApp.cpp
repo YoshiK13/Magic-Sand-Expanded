@@ -78,8 +78,17 @@ void ofApp::update() {
 	mapGameController.update();
 	boidGameController.update();
 
-	// Ensure FBO writes in mainWindow context are flushed before secondWindow reads shared textures
-	glFlush();
+	// Ensure FBO writes in mainWindow context are visible before secondWindow reads shared textures
+	if (ofIsGLProgrammableRenderer()) {
+		if (fboSyncFence != nullptr) {
+			glDeleteSync(fboSyncFence);
+			fboSyncFence = nullptr;
+		}
+		fboSyncFence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+		glFlush();
+	} else {
+		glFinish();
+	}
 }
 
 
@@ -102,6 +111,11 @@ void ofApp::draw()
 
 void ofApp::drawProjWindow(ofEventArgs &args) 
 {
+	if (fboSyncFence != nullptr) {
+		glWaitSync(fboSyncFence, 0, GL_TIMEOUT_IGNORED);
+		glDeleteSync(fboSyncFence);
+		fboSyncFence = nullptr;
+	}
 	ofSetColor(255, 255, 255);
 	if (kinectProjector->GetApplicationState() == KinectProjector::APPLICATION_STATE_RUNNING)
 	{
@@ -247,7 +261,10 @@ void ofApp::mouseExited(int x, int y) {
 }
 
 void ofApp::windowResized(int w, int h) {
-
+	if (kinectProjector) {
+		ofVec2f kinectRes = kinectProjector->getKinectRes();
+		mainWindowROI = ofRectangle((w - kinectRes.x) / 2.0f, (h - kinectRes.y) / 2.0f, kinectRes.x, kinectRes.y);
+	}
 }
 
 void ofApp::gotMessage(ofMessage msg) {
@@ -256,5 +273,12 @@ void ofApp::gotMessage(ofMessage msg) {
 
 void ofApp::dragEvent(ofDragInfo dragInfo) {
 
+}
+
+void ofApp::exit() {
+	if (fboSyncFence != nullptr) {
+		glDeleteSync(fboSyncFence);
+		fboSyncFence = nullptr;
+	}
 }
 

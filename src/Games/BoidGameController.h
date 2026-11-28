@@ -135,10 +135,12 @@ class CBoidGameController : public BaseGameController
 		void drawVehicles();
 		void drawMotherFish();
 		void drawMotherRabbit();
+		bool hasAnyVehicles() const;
 
 		// FBos
 		ofFbo fboVehicles;
 		ofFbo fboHUD;
+		bool vehiclesFboHasContent;
 
 		// Animals
 		vector<Fish> fish;

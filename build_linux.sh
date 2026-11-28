@@ -85,10 +85,10 @@ RUN make -j$(nproc)
 
 # Download required addons for Magic Sand (latest master branches compatible with OF 0.12 / OpenCV 4)
 WORKDIR /opt/of/addons
-RUN git clone https://github.com/kylemcdonald/ofxCv.git && \
-    git clone https://github.com/braitsch/ofxParagraph.git && \
-    git clone https://github.com/thomwolf/ofxDatGui.git && \
-    git clone https://github.com/braitsch/ofxModal.git
+RUN git clone https://github.com/kylemcdonald/ofxCv.git && git -C ofxCv checkout 209a3986a8f8e1928c7a11f6e1c5d8ea5406e639 && \
+    git clone https://github.com/braitsch/ofxParagraph.git && git -C ofxParagraph checkout 41dbfd2e07e00e358629d470dd1b6f986dee2b70 && \
+    git clone https://github.com/thomwolf/ofxDatGui.git && git -C ofxDatGui checkout 0c2230afa68fe5dea822932f6b4c178778af9440 && \
+    git clone https://github.com/braitsch/ofxModal.git && git -C ofxModal checkout 71bfaa283407bbe58b921fd581d8665f21cf5eb8
 
 # Download linuxdeploy and appimagetool
 WORKDIR /opt/appimage
@@ -153,11 +153,9 @@ mkdir -p AppDir/usr/share/magic-sand/data
 # 1. Copy executable binary
 cp bin/Magic-Sand AppDir/usr/bin/
 
-# 2. Copy master data template to usr/share/magic-sand/data and usr/bin/data
+# 2. Copy master data template to usr/share/magic-sand/data
 mkdir -p AppDir/usr/share/magic-sand/data
 cp -r bin/data/. AppDir/usr/share/magic-sand/data/
-mkdir -p AppDir/usr/bin/data
-cp -r bin/data/. AppDir/usr/bin/data/
 
 # 3. Include Kinect system permissions setup script
 cp /workspace/setup_kinect_linux.sh AppDir/usr/bin/setup_kinect_linux.sh
@@ -240,6 +238,7 @@ rm -f AppDir/usr/lib/libxkbcommon*
 # --- C++ / GCC runtime (NEVER bundle — avoids GLIBCXX mismatch with host Mesa LLVM / NVIDIA) ---
 rm -f AppDir/usr/lib/libstdc++.so*
 rm -f AppDir/usr/lib/libgcc_s.so*
+rm -f AppDir/usr/lib/libgomp.so*
 
 # --- Core glibc runtime (NEVER bundle) ---
 rm -f AppDir/usr/lib/libc.so*
@@ -253,7 +252,7 @@ rm -f AppDir/usr/lib/ld-linux*
 echo "✓ System library purge complete."
 
 # 6c. Automated post-purge audit
-FORBIDDEN_LIBS=$(find AppDir/usr/lib -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' | grep -E '^(libGL\.|libGLX|libEGL|libOpenGL|libglapi|libGLdispatch|libdrm|libgbm|libvulkan|libX11|libxcb|libXext|libXrandr|libXi\.|libXcursor|libXinerama|libXxf86vm|libXfixes|libXdamage|libXcomposite|libXrender|libXau|libXdmcp|libxshmfence|libwayland|libxkbcommon|libstdc\+\+\.|libgcc_s\.|libusb|libudev|libsystemd)' || true)
+FORBIDDEN_LIBS=$(find AppDir/usr/lib -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' | grep -E '^(libGL\.|libGLX|libEGL|libOpenGL|libglapi|libGLdispatch|libdrm|libgbm|libvulkan|libX11|libxcb|libXext|libXrandr|libXi\.|libXcursor|libXinerama|libXxf86vm|libXfixes|libXdamage|libXcomposite|libXrender|libXau|libXdmcp|libxshmfence|libwayland|libxkbcommon|libstdc\+\+\.|libgcc_s\.|libgomp\.|libusb|libudev|libsystemd)' || true)
 if [ -n "$FORBIDDEN_LIBS" ]; then
     echo "ERROR: Forbidden host libraries still present in AppDir/usr/lib:"
     echo "$FORBIDDEN_LIBS"
@@ -288,6 +287,8 @@ export PATH="$HERE/usr/bin:$PATH"
 # ==============================================================================
 GPU_MODE="auto"
 RUN_DIAGNOSTICS=false
+RUN_SETUP=false
+RUN_UNINSTALL=false
 USE_WAYLAND_NATIVE=false
 APP_ARGS=()
 
@@ -303,7 +304,7 @@ Options:
   --gpu=mesa          Force Mesa GLX provider (__GLX_VENDOR_LIBRARY_NAME=mesa)
   --gpu=software      Force Mesa software rasterizer (LIBGL_ALWAYS_SOFTWARE=1)
   --gl2               Force legacy OpenGL 2.1 compatibility renderer (instead of GL 3.2 Core)
-  --wayland           Allow native Wayland backend instead of forcing XWayland/X11 for monitor placement
+  --wayland           Allow native Wayland backend (note: bundled GLFW 3.3 defaults to X11/XWayland)
   --diagnostics       Print system GPU, display session, USB/Kinect, and library linkage info, then exit
   --setup             Configure Kinect udev rules and 128 MB USB kernel buffer (alias: --setup-kinect)
   --uninstall         Remove Kinect udev rules and USB buffer config (alias: --uninstall-kinect)
@@ -324,6 +325,12 @@ for arg in "$@"; do
             ;;
         --diagnostics)
             RUN_DIAGNOSTICS=true
+            ;;
+        --setup|--setup-kinect)
+            RUN_SETUP=true
+            ;;
+        --uninstall|--uninstall-kinect)
+            RUN_UNINSTALL=true
             ;;
         -h|--help)
             print_usage
@@ -366,6 +373,9 @@ case "$GPU_MODE" in
         ;;
 esac
 
+# Disable NVIDIA threaded OpenGL optimizations by default for dual-window shared-context stability
+export __GL_THREADED_OPTIMIZATIONS="${__GL_THREADED_OPTIMIZATIONS:-0}"
+
 if [ "$RUN_DIAGNOSTICS" = true ]; then
     echo "=========================================================="
     echo " Magic Sand Diagnostics"
@@ -395,6 +405,21 @@ if [ "$RUN_DIAGNOSTICS" = true ]; then
         lsusb 2>/dev/null | grep -iE '045e|0409:005a|kinect|xbox|nui' || echo "No Kinect USB devices detected"
         echo "--- lsusb -t (USB topology) ---"
         lsusb -t 2>/dev/null || true
+    fi
+    echo "--- USB/Kinect sysfs power/control ---"
+    for usbdev in /sys/bus/usb/devices/*; do
+        [ -f "$usbdev/idVendor" ] || continue
+        vid=$(cat "$usbdev/idVendor" 2>/dev/null || true)
+        pid=$(cat "$usbdev/idProduct" 2>/dev/null || true)
+        if [ "$vid" = "045e" ] || { [ "$vid" = "0409" ] && [ "$pid" = "005a" ]; }; then
+            pwr=$(cat "$usbdev/power/control" 2>/dev/null || echo "unknown")
+            delay=$(cat "$usbdev/power/autosuspend_delay_ms" 2>/dev/null || echo "unknown")
+            echo "$(basename "$usbdev") (${vid}:${pid}): power/control=$pwr autosuspend_delay_ms=$delay"
+        fi
+    done
+    echo "--- libusb-1.0 host availability ---"
+    if command -v ldconfig >/dev/null 2>&1; then
+        ldconfig -p 2>/dev/null | grep "libusb-1.0.so.0" || echo "WARNING: libusb-1.0.so.0 not found in ldconfig cache"
     fi
     echo "--- Bundled vs Host Shared Library Resolution (ldd) ---"
     LDD_OUT=$(LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$HERE/usr/bin/Magic-Sand" 2>&1 || true)
@@ -492,12 +517,12 @@ setup_kinect_system() {
 }
 
 # Run setup or uninstall if explicitly requested via parameter
-if [ "$1" = "--setup" ] || [ "$1" = "--setup-kinect" ]; then
+if [ "$RUN_SETUP" = true ]; then
     setup_kinect_system
     exit $?
 fi
 
-if [ "$1" = "--uninstall" ] || [ "$1" = "--uninstall-kinect" ]; then
+if [ "$RUN_UNINSTALL" = true ]; then
     UNINSTALL_SCRIPT="$HERE/usr/bin/setup_kinect_linux.sh"
     if [ "$EUID" -eq 0 ]; then
         "$UNINSTALL_SCRIPT" --uninstall
@@ -545,6 +570,8 @@ if [ "$NEEDS_SETUP" = true ]; then
         echo "[Magic Sand] Initiating Kinect system configuration..."
         setup_kinect_system || true
         touch "$KINECT_PROMPT_FLAG" 2>/dev/null || true
+    else
+        echo "[Magic Sand] WARNING: Kinect udev/blacklist/usbfs_memory_mb (${CURRENT_USB_MB} MB) not fully configured. Run: ./Magic-Sand-x86_64.AppImage --setup-kinect"
     fi
 fi
 
