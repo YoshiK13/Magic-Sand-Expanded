@@ -54,7 +54,7 @@ public:
     bool removeKey(int key);
     bool swapKeys(int k1, int k2);
     bool loadFile(string path);
-    void saveFile(string filename);
+    bool saveFile(string filename);
     bool createFile(string filename); //create a sample colormap file
     HeightMapKey operator[](int scalar) const; // Return a key
     int size() const;

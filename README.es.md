@@ -59,8 +59,8 @@ Funciona en una computadora conectada a un proyector convencional y un sensor Ki
 #### Requisitos Previos e Instalación de Controladores:
 1. **Actualizar Controladores de Video:** Asegúrate de tener actualizados los controladores de tu tarjeta gráfica.
 2. **Instalar Componentes Visual C++ Runtime:**
-   - Descarga e instala los componentes [Visual C++ Redistributable 2015](https://www.microsoft.com/en-us/download/details.aspx?id=48145).
-   - **Importante:** Instala el componente **x86**, incluso si utilizas una versión de Windows de 64 bits.
+   - Descarga e instala los componentes [Visual C++ Redistributable 2015–2022](https://learn.microsoft.com/es-es/cpp/windows/latest-supported-vc-redist) (**x64**).
+   - **Importante:** Instala el componente **x64** correspondiente a la compilación de 64 bits con Visual Studio 2022 (`v143`) y openFrameworks 0.12.1.
 3. **Instalar Controladores USB con Zadig:**
    - Descarga la herramienta gratuita de controladores USB [Zadig](http://zadig.akeo.ie/).
    - Conecta el sensor Kinect y ejecuta Zadig.
@@ -181,7 +181,7 @@ Si se utiliza ese montaje sin invertir, los textos proyectados, los marcadores n
   ```
 
 ### Efecto Interno del Modo Invertido:
-1. Aplica automáticamente una transformación geométrica de 180° (`ofRotate(180.0f)` con traslación) a la ventana del proyector.
+1. Aplica automáticamente una transformación geométrica de 180° (`ofRotateDeg(180.0f)` con traslación) a la ventana del proyector.
 2. Recalcula los ángulos locales y vectores de desplazamiento de las criaturas vivas (`getOrientedAngle` y `getOrientedX`), de modo que peces, tiburones y conejos naden y caminen mirando siempre hacia adelante con respecto a la vista del público.
 3. Orienta el HUD y las puntuaciones de cara a los usuarios alrededor de la arena, manteniendo la interfaz de control del operador perfectamente orientada en la pantalla de la laptop.
 
@@ -304,7 +304,7 @@ En este juego cooperativo, aparecen en la arena un pez madre y un conejo madre. 
 El código fuente original está disponible en [GitHub](https://github.com/thomwolf/Magic-Sand).
 
 ### Dependencias
-Magic Sand está basado en [openFrameworks](http://openframeworks.cc/) versión 0.9.3 y utiliza los siguientes addons:
+Magic Sand está basado en [openFrameworks](http://openframeworks.cc/) versión 0.12.1 y utiliza los siguientes addons:
 - **Addons oficiales de openFrameworks:**
   - `ofxOpenCv`
   - `ofxKinect`

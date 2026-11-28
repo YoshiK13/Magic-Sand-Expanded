@@ -36,6 +36,16 @@ namespace ofxCSG
 	inline constexpr float EPSILON = 1e-5f;
 	inline constexpr float ONE_PLUS_EPSILON = EPSILON + 1.0f;
 	inline constexpr float NEG_EPSILON = -EPSILON;
+
+	inline void ensureParentDirectory(const std::string& path, bool relativeToData = true)
+	{
+		std::string resolved = relativeToData ? ofToDataPath(path, true) : path;
+		std::string dir = ofFilePath::getEnclosingDirectory(resolved, false);
+		if (!dir.empty() && !ofDirectory::doesDirectoryExist(dir, false))
+		{
+			ofDirectory::createDirectory(dir, false, true);
+		}
+	}
 	
 	enum Classification
 	{

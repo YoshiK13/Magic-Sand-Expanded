@@ -109,6 +109,20 @@ set -e
 
 export OF_ROOT=/opt/of
 
+# Restore host ownership of generated artifacts on exit so local Git/editor saves never fail
+fix_ownership() {
+    if [ -n "$HOST_UID" ] && [ -n "$HOST_GID" ]; then
+        chown -R "${HOST_UID}:${HOST_GID}" \
+            /workspace/obj \
+            /workspace/AppDir \
+            /workspace/bin/Magic-Sand \
+            /workspace/bin/libfmod* \
+            /workspace/bin/libs \
+            /workspace/Magic-Sand-x86_64.AppImage 2>/dev/null || true
+    fi
+}
+trap fix_ownership EXIT INT TERM
+
 # Clean objects from previous compilations
 rm -rf obj
 
@@ -120,9 +134,13 @@ fi
 echo "Compiling Magic-Sand..."
 make APPNAME=Magic-Sand -j$(nproc)
 
-# Ensure consistent executable binary name
-if [ -f bin/workspace ] && [ ! -f bin/Magic-Sand ]; then
-    mv bin/workspace bin/Magic-Sand
+# Ensure consistent executable binary name and remove any stale bin/workspace
+if [ -f bin/workspace ]; then
+    if [ ! -f bin/Magic-Sand ]; then
+        mv bin/workspace bin/Magic-Sand
+    else
+        rm -f bin/workspace
+    fi
 fi
 
 echo "Structuring AppDir..."
@@ -414,7 +432,7 @@ elif [ -d "$APPIMAGE_DIR/data" ]; then
     DATA_ROOT="$APPIMAGE_DIR/data"
 elif [ -d "$APPIMAGE_DIR/Magic-Sand-Data" ]; then
     DATA_ROOT="$APPIMAGE_DIR/Magic-Sand-Data"
-elif [ -n "$OWD" ] && [ -d "$OWD/data" ]; then
+elif [ -n "$OWD" ] && [ -d "$OWD/data" ] && [ ! -d "$OWD/../.git" ]; then
     DATA_ROOT="$OWD/data"
 elif [ -n "$OWD" ] && [ -d "$OWD/Magic-Sand-Data" ]; then
     DATA_ROOT="$OWD/Magic-Sand-Data"
@@ -554,6 +572,9 @@ mkdir -p "$DATA_ROOT/DebugFiles"
 TEMPLATE_DATA="$HERE/usr/share/magic-sand/data"
 [ ! -d "$TEMPLATE_DATA" ] && TEMPLATE_DATA="$HERE/usr/bin/data"
 
+# Ensure existing user data directory is writable before updating assets
+chmod -R u+rwX "$DATA_ROOT" 2>/dev/null || true
+
 # Force-update immutable engine assets (shaders, GUI themes, fonts) before copying mutable files
 # so upgrades from v1.5 (GL2) to v2.0 (GL3) never leave stale shaders in ~/Magic-Sand/data/
 if [ -d "$TEMPLATE_DATA" ]; then
@@ -611,7 +632,7 @@ echo "Packaging AppImage with appimagetool..."
 export APPIMAGE_EXTRACT_AND_RUN=1
 /opt/appimage/appimagetool-x86_64.AppImage AppDir Magic-Sand-x86_64.AppImage
 [ ! "Magic-Sand-x86_64.AppImage" -ef "/workspace/Magic-Sand-x86_64.AppImage" ] && mv Magic-Sand-x86_64.AppImage /workspace/ || true
-chmod 777 /workspace/Magic-Sand-x86_64.AppImage
+chmod 755 /workspace/Magic-Sand-x86_64.AppImage
 
 echo "==> AppImage created successfully."
 DOCKER_EOF
@@ -625,7 +646,7 @@ else
 fi
 
 echo "==> [4/4] Running compilation and packaging inside Docker container..."
-docker run --rm -v "$(pwd):/workspace" --privileged magic-sand-appimage-builder-of012
+docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -v "$(pwd):/workspace" --privileged magic-sand-appimage-builder-of012
 
 echo "=============================================================================="
 echo " Build completed successfully!"

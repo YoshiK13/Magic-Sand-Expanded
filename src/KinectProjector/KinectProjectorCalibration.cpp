@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 ***********************************************************************/
 
 #include "KinectProjectorCalibration.h"
+#include "Utils.h"
 
 ofxKinectProjectorToolkit::ofxKinectProjectorToolkit(ofVec2f sprojRes, ofVec2f skinectRes) {
 	projRes = sprojRes;
@@ -111,17 +112,18 @@ bool ofxKinectProjectorToolkit::loadCalibration(string path){
     if (!coeffNode)
         return false;
     for (int i=0; i<11; i++) {
-        x[i] = coeffNode.getChild("COEFF"+ofToString(i)).getFloatValue();
+        x[i] = coeffNode.getChild("COEFF"+ofToString(i)).getDoubleValue();
     }
     projMatrice = ofMatrix4x4(x[0], x[1], x[2], x[3],
                               x[4], x[5], x[6], x[7],
                               x[8], x[9], x[10], 1,
-                              0, 0, 0, 0);
+                              0, 0, 0, 1);
     calibrated = true;
     return true;
 }
 
 bool ofxKinectProjectorToolkit::saveCalibration(string path){
+    ofxCSG::ensureParentDirectory(path, true);
     ofXml xml;
     auto root = xml.appendChild("CALIBRATION");
     auto resNode = root.appendChild("RESOLUTIONS");
@@ -131,7 +133,11 @@ bool ofxKinectProjectorToolkit::saveCalibration(string path){
     for (int i=0; i<11; i++) {
         coeffNode.appendChild("COEFF"+ofToString(i)).set(x[i]);
     }
-    return xml.save(path);
+    bool ok = xml.save(path);
+    if (!ok) {
+        ofLogError("ofxKinectProjectorToolkit") << "Failed to save calibration to " << ofToDataPath(path, true);
+    }
+    return ok;
 }
 
 

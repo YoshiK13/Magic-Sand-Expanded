@@ -59,8 +59,8 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
 #### Prerequisites & Driver Setup:
 1. **Update Video Drivers:** Ensure your GPU graphics drivers are fully updated.
 2. **Install Visual C++ Runtime Components:**
-   - Download and install the [Visual C++ Redistributable 2015](https://www.microsoft.com/en-us/download/details.aspx?id=48145).
-   - **Important:** Install the **x86** component, even if you are running a 64-bit version of Windows.
+   - Download and install the [Visual C++ Redistributable 2015–2022](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) (**x64**).
+   - **Important:** Install the **x64** component to match the 64-bit Visual Studio 2022 (`v143`) openFrameworks 0.12.1 build.
 3. **Install Kinect USB Drivers with Zadig:**
    - Download the free USB driver tool [Zadig](http://zadig.akeo.ie/).
    - Plug in your Kinect and launch Zadig.
@@ -181,7 +181,7 @@ When mounted in this orientation, without adjustment, projected text, HUD countd
   ```
 
 ### What Inverted Mode Does Internally:
-1. Applies an automated 180° projection transformation (`ofRotate(180.0f)` with corresponding translation) to the projector output.
+1. Applies an automated 180° projection transformation (`ofRotateDeg(180.0f)` with corresponding translation) to the projector output.
 2. Automatically recalculates movement angles and heading coordinates for all autonomous animal agents (`getOrientedAngle` and `getOrientedX`), ensuring fish, sharks, and rabbits swim and face forward naturally.
 3. Keeps the HUD and game scores upright for the players around the sandbox, while the operator's control panel remains comfortably legible on the computer monitor.
 
@@ -304,7 +304,7 @@ In this cooperative game, a mother fish and a mother rabbit appear on the terrai
 The full source code is hosted on [GitHub](https://github.com/thomwolf/Magic-Sand).
 
 ### Dependencies
-Magic Sand is built on [openFrameworks](http://openframeworks.cc/) version 0.9.3 and utilizes the following addons:
+Magic Sand is built on [openFrameworks](http://openframeworks.cc/) version 0.12.1 and utilizes the following addons:
 - **Official openFrameworks Addons:**
   - `ofxOpenCv`
   - `ofxKinect`

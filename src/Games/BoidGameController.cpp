@@ -27,15 +27,10 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 CBoidGameController::CBoidGameController()
 {
+	gui = nullptr;
 	DataBaseDir = "boidGame/";
 	setDebug(false);
-	gui = nullptr;
 
-	int xmin = 0;
-	int ymin = 0;
-	int xmax = 640;
-	int ymax = 480;
-		
 	GameDifficulty = 2;
 
 	LastTimeEvent = ofGetElapsedTimef();

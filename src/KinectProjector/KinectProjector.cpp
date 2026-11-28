@@ -608,11 +608,11 @@ void KinectProjector::updateROIFromCalibration()
 	ofVec2f b = worldCoordTokinectCoord(projCoordAndWorldZToWorldCoord(projRes.x, 0, basePlaneOffset.z));
 	ofVec2f c = worldCoordTokinectCoord(projCoordAndWorldZToWorldCoord(projRes.x, projRes.y, basePlaneOffset.z));
 	ofVec2f d = worldCoordTokinectCoord(projCoordAndWorldZToWorldCoord(0, projRes.y, basePlaneOffset.z));
-	float x1 = std::max(a.x, d.x);
-	float x2 = std::min(b.x, c.x);
-	float y1 = std::max(a.y, b.y);
-	float y2 = std::min(c.y, d.y);
-	ofRectangle smallKinectROI = ofRectangle(ofPoint(std::max(x1, kinectROI.getLeft()), std::max(y1, kinectROI.getTop())), ofPoint(std::min(x2, kinectROI.getRight()), std::min(y2, kinectROI.getBottom())));
+	float x1 = max(a.x, d.x);
+	float x2 = min(b.x, c.x);
+	float y1 = max(a.y, b.y);
+	float y2 = min(c.y, d.y);
+	ofRectangle smallKinectROI = ofRectangle(ofPoint(max(x1, kinectROI.getLeft()), max(y1, kinectROI.getTop())), ofPoint(min(x2, kinectROI.getRight()), min(y2, kinectROI.getBottom())));
 	kinectROI = smallKinectROI;
 
 	kinectROI.standardize();
@@ -635,9 +635,7 @@ void KinectProjector::updateROIFromColorImage()
         while (threshold < 255){
             kinectColorImage.setROI(0, 0, kinectRes.x, kinectRes.y);
             thresholdedImage = kinectColorImage;
-            cv::Mat threshMat = ofxCv::toCv(thresholdedImage);
-            cv::threshold(threshMat, threshMat, threshold, 255, cv::THRESH_BINARY_INV);
-            thresholdedImage.flagImageChanged();
+            cvThreshold(thresholdedImage.getCvImage(), thresholdedImage.getCvImage(), threshold, 255, CV_THRESH_BINARY_INV);
             contourFinder.findContours(thresholdedImage, 12, kinectRes.x*kinectRes.y, 5, true);
             ofPolyline small = ofPolyline();
             for (int i = 0; i < contourFinder.nBlobs; i++) {
@@ -691,9 +689,7 @@ void KinectProjector::updateROIFromDepthImage(){
     } else if (ROICalibState == ROI_CALIBRATION_STATE_MOVE_UP) {
 	ofLogVerbose("KinectProjector") << "updateROIFromDepthImage(): ROI_CALIBRATION_STATE_MOVE_UP";
 		while (threshold < 255){
-            cv::Mat threshMat = ofxCv::toCv(thresholdedImage);
-            cv::threshold(threshMat, threshMat, 255 - threshold, 255, cv::THRESH_TOZERO_INV);
-            thresholdedImage.flagImageChanged();
+            cvThreshold(thresholdedImage.getCvImage(), thresholdedImage.getCvImage(), 255-threshold, 255, CV_THRESH_TOZERO_INV);
             thresholdedImage.updateTexture();
 //			SaveDepthDebugImageNative(thresholdedImage, counter++);
             contourFinder.findContours(thresholdedImage, 12, kinectRes.x*kinectRes.y, 5, true, false);
@@ -754,14 +750,11 @@ void KinectProjector::updateROIFromFile()
 	ofXml xml;
 	if (xml.load(settingsFile))
 	{
-		auto root = xml.getChild("KINECTSETTINGS");
-		if (root && root.getChild("kinectROI"))
-		{
-			kinectROI = ofFromString<ofRectangle>(root.getChild("kinectROI").getValue());
-			setNewKinectROI();
-			ROICalibState = ROI_CALIBRATION_STATE_DONE;
-			return;
-		}
+		xml.setTo("KINECTSETTINGS");
+		kinectROI = xml.getValue<ofRectangle>("kinectROI");
+		setNewKinectROI();
+		ROICalibState = ROI_CALIBRATION_STATE_DONE;
+		return;
 	}
 	ofLogVerbose("KinectProjector") << "updateROIFromFile(): could not read settings/kinectProjectorSettings.xml";
 	applicationState = APPLICATION_STATE_SETUP;
@@ -821,8 +814,9 @@ std::string KinectProjector::GetTimeAndDateString()
 
 bool KinectProjector::savePointPair()
 {
-	std::string ppK = ofToDataPath(DebugFileOutDir + "CalibrationPointPairsKinect.txt");
-	std::string ppP = ofToDataPath(DebugFileOutDir + "CalibrationPointPairsKinect.txt");
+	std::string ppK = ofToDataPath(DebugFileOutDir + "CalibrationPointPairsKinect.txt", true);
+	std::string ppP = ofToDataPath(DebugFileOutDir + "CalibrationPointPairsProjector.txt", true);
+	ensureParentDirectory(ppK, false);
 	std::ofstream ppKo(ppK);
 	std::ofstream ppPo(ppP);
 
@@ -973,7 +967,7 @@ void KinectProjector::updateProjKinectAutoCalibration()
 // and comparing with calibration projector points
 double KinectProjector::ComputeReprojectionError(bool WriteFile)
 {
-	std::string oErrors = ofToDataPath(DebugFileOutDir + "CalibrationReprojectionErrors_" + GetTimeAndDateString() + ".txt");
+	std::string oErrors = ofToDataPath(DebugFileOutDir + "CalibrationReprojectionErrors_" + GetTimeAndDateString() + ".txt", true);
 
 	double PError = 0;
 
@@ -994,6 +988,7 @@ double KinectProjector::ComputeReprojectionError(bool WriteFile)
 
 	if (WriteFile)
 	{
+		ensureParentDirectory(oErrors, false);
 		std::ofstream fost2(oErrors.c_str());
 
 		for (int i = 0; i < pairsKinect.size(); i++)
@@ -1044,6 +1039,7 @@ void KinectProjector::CalibrateNextPoint()
 		if (DumpDebugFiles)
 		{
 			std::string tname = DebugFileOutDir + "ChessboardImage_" + GetTimeAndDateString() + "_" + ofToString(currentCalibPts) + "_try_" + ofToString(trials) + ".png";
+			ensureParentDirectory(tname, true);
 			ofSaveImage(tempImage.getPixels(), tname);
 		}
 
@@ -1075,13 +1071,14 @@ void KinectProjector::CalibrateNextPoint()
 			}
 
 			cornerSubPix(cvGrayImage, cvPoints, cv::Size(2, 2), cv::Size(-1, -1),   // Rasmus: changed search size to 2 from 11 - since this caused false findings
-				cv::TermCriteria(cv::TermCriteria::EPS | cv::TermCriteria::MAX_ITER, 30, 0.1));
+				cv::TermCriteria(CV_TERMCRIT_EPS + CV_TERMCRIT_ITER, 30, 0.1));
 
 			drawChessboardCorners(cvRgbImage, patternSize, cv::Mat(cvPoints), foundChessboard);
 
 			if (DumpDebugFiles)
 			{
 				std::string tname = DebugFileOutDir + "FoundChessboard_" + GetTimeAndDateString() + "_" + ofToString(currentCalibPts) + "_try_" + ofToString(trials) + ".png";
+				ensureParentDirectory(tname, true);
 				ofSaveImage(kinectColorImage.getPixels(), tname);
 			}
 
@@ -1162,9 +1159,9 @@ void KinectProjector::updateProjKinectManualCalibration(){
     bool foundChessboard = findChessboardCorners(cvRgbImage, patternSize, cvPoints, chessFlags);
     if(foundChessboard) {
         cv::Mat gray;
-        cvtColor(cvRgbImage, gray, cv::COLOR_RGB2GRAY);
+        cvtColor(cvRgbImage, gray, CV_RGB2GRAY);
         cornerSubPix(gray, cvPoints, cv::Size(11, 11), cv::Size(-1, -1),
-                     cv::TermCriteria(cv::TermCriteria::EPS | cv::TermCriteria::MAX_ITER, 30, 0.1));
+                     cv::TermCriteria(CV_TERMCRIT_EPS + CV_TERMCRIT_ITER, 30, 0.1));
         drawChessboardCorners(cvRgbImage, patternSize, cv::Mat(cvPoints), foundChessboard);
     }
 }
@@ -1365,7 +1362,7 @@ void KinectProjector::drawArrow(ofVec2f projectedPoint, ofVec2f v1)
     ofFill();
     ofPushMatrix();
     ofTranslate(projectedPoint);
-    ofRotateDeg(angle);
+    ofRotate(angle);
     ofSetColor(255,0,0,255);
     ofDrawLine(0, 0, length, 0);
     ofDrawLine(length, 0, length-7, 5);
@@ -1799,7 +1796,25 @@ bool KinectProjector::getDumpDebugFiles()
 void KinectProjector::onToggleEvent(ofxDatGuiToggleEvent e){
     if (e.target->is("Inverted")) {
         setIsInverted(e.checked);
-        saveSettings();
+        if (ROIcalibrated) {
+            saveSettings();
+        } else {
+            const string settingsFile = "settings/kinectProjectorSettings.xml";
+            ofXml xml;
+            if (xml.load(settingsFile)) {
+                auto root = xml.getChild("KINECTSETTINGS");
+                if (root) {
+                    auto invNode = root.getChild("Inverted");
+                    if (invNode) {
+                        invNode.set(isInverted);
+                    } else {
+                        root.appendChild("Inverted").set(isInverted);
+                    }
+                    ensureParentDirectory(settingsFile, true);
+                    xml.save(settingsFile);
+                }
+            }
+        }
     }
     else if (e.target->is("Spatial filtering")) {
 		setSpatialFiltering(e.checked);
@@ -1953,26 +1968,21 @@ bool KinectProjector::loadSettings(){
     ofXml xml;
     if (!xml.load(settingsFile))
         return false;
-    auto root = xml.getChild("KINECTSETTINGS");
-    if (!root)
-        return false;
-    kinectROI = ofFromString<ofRectangle>(root.getChild("kinectROI").getValue());
-    basePlaneNormalBack = ofFromString<ofVec3f>(root.getChild("basePlaneNormalBack").getValue());
+    xml.setTo("KINECTSETTINGS");
+    kinectROI = xml.getValue<ofRectangle>("kinectROI");
+    basePlaneNormalBack = xml.getValue<ofVec3f>("basePlaneNormalBack");
     basePlaneNormal = basePlaneNormalBack;
-    basePlaneOffsetBack = ofFromString<ofVec3f>(root.getChild("basePlaneOffsetBack").getValue());
+    basePlaneOffsetBack = xml.getValue<ofVec3f>("basePlaneOffsetBack");
     basePlaneOffset = basePlaneOffsetBack;
-    basePlaneEq = ofFromString<ofVec4f>(root.getChild("basePlaneEq").getValue());
-    maxOffsetBack = root.getChild("maxOffsetBack").getFloatValue();
+    basePlaneEq = xml.getValue<ofVec4f>("basePlaneEq");
+    maxOffsetBack = xml.getValue<float>("maxOffsetBack");
     maxOffset = maxOffsetBack;
-    spatialFiltering = root.getChild("spatialFiltering").getBoolValue();
-    followBigChanges = root.getChild("followBigChanges").getBoolValue();
-    numAveragingSlots = root.getChild("numAveragingSlots").getIntValue();
-	auto inpNode = root.getChild("OutlierInpainting");
-	doInpainting = inpNode ? inpNode.getBoolValue() : false;
-	auto ffNode = root.getChild("FullFrameFiltering");
-	doFullFrameFiltering = ffNode ? ffNode.getBoolValue() : false;
-	auto invNode = root.getChild("Inverted");
-	isInverted = invNode ? invNode.getBoolValue() : false;
+    spatialFiltering = xml.getValue<bool>("spatialFiltering");
+    followBigChanges = xml.getValue<bool>("followBigChanges");
+    numAveragingSlots = xml.getValue<int>("numAveragingSlots");
+	doInpainting = xml.getValue<bool>("OutlierInpainting", false);
+	doFullFrameFiltering = xml.getValue<bool>("FullFrameFiltering", false);
+	isInverted = xml.getValue<bool>("Inverted", false);
 	if (gui != nullptr) {
 		ofxDatGuiToggle* invToggle = gui->getToggle("Inverted");
 		if (invToggle != nullptr) {
@@ -1985,21 +1995,28 @@ bool KinectProjector::loadSettings(){
 bool KinectProjector::saveSettings()
 {
     string settingsFile = "settings/kinectProjectorSettings.xml";
+    ensureParentDirectory(settingsFile, true);
 
     ofXml xml;
-    auto root = xml.appendChild("KINECTSETTINGS");
-    root.appendChild("kinectROI").set(ofToString(kinectROI));
-    root.appendChild("basePlaneNormalBack").set(ofToString(basePlaneNormalBack));
-    root.appendChild("basePlaneOffsetBack").set(ofToString(basePlaneOffsetBack));
-    root.appendChild("basePlaneEq").set(ofToString(basePlaneEq));
-    root.appendChild("maxOffsetBack").set(maxOffsetBack);
-    root.appendChild("spatialFiltering").set(spatialFiltering);
-    root.appendChild("followBigChanges").set(followBigChanges);
-    root.appendChild("numAveragingSlots").set(numAveragingSlots);
-	root.appendChild("OutlierInpainting").set(doInpainting);
-	root.appendChild("FullFrameFiltering").set(doFullFrameFiltering);
-	root.appendChild("Inverted").set(isInverted);
-    return xml.save(settingsFile);
+    xml.addChild("KINECTSETTINGS");
+    xml.setTo("KINECTSETTINGS");
+    xml.addValue("kinectROI", kinectROI);
+    xml.addValue("basePlaneNormalBack", basePlaneNormalBack);
+    xml.addValue("basePlaneOffsetBack", basePlaneOffsetBack);
+    xml.addValue("basePlaneEq", basePlaneEq);
+    xml.addValue("maxOffsetBack", maxOffsetBack);
+    xml.addValue("spatialFiltering", spatialFiltering);
+    xml.addValue("followBigChanges", followBigChanges);
+    xml.addValue("numAveragingSlots", numAveragingSlots);
+	xml.addValue("OutlierInpainting", doInpainting);
+	xml.addValue("FullFrameFiltering", doFullFrameFiltering);
+	xml.addValue("Inverted", isInverted);
+	xml.setToParent();
+    bool ok = xml.save(settingsFile);
+    if (!ok) {
+        ofLogError("KinectProjector") << "Failed to save settings to " << ofToDataPath(settingsFile, true);
+    }
+    return ok;
 }
 
 void KinectProjector::ProcessChessBoardInput(ofxCvGrayscaleImage& image)
@@ -2134,11 +2151,12 @@ ofRectangle KinectProjector::getProjectorActiveROI()
 
 void KinectProjector::SaveFilteredDepthImage()
 {
-	std::string rawValOutKC = ofToDataPath(DebugFileOutDir + "RawValsKinectCoords.txt");
-	std::string rawValOutWC = ofToDataPath(DebugFileOutDir + "RawValsWorldCoords.txt");
-	std::string rawValOutHM = ofToDataPath(DebugFileOutDir + "RawValsHM.txt");
+	std::string rawValOutKC = ofToDataPath(DebugFileOutDir + "RawValsKinectCoords.txt", true);
+	std::string rawValOutWC = ofToDataPath(DebugFileOutDir + "RawValsWorldCoords.txt", true);
+	std::string rawValOutHM = ofToDataPath(DebugFileOutDir + "RawValsHM.txt", true);
 	std::string BinOutName  = DebugFileOutDir + "RawBinImg.png";
 	std::string DepthOutName = DebugFileOutDir + "RawDepthImg.png";
+	ensureParentDirectory(rawValOutKC, false);
 
 	std::ofstream fostKC(rawValOutKC.c_str());
 	std::ofstream fostWC(rawValOutWC.c_str());
@@ -2192,6 +2210,7 @@ void KinectProjector::SaveKinectColorImage()
 {
 	std::string ColourOutName = DebugFileOutDir + "RawColorImage.png";
 	std::string MedianOutName = DebugFileOutDir + "TemporalFilteredImage.png";
+	ensureParentDirectory(ColourOutName, true);
 	ofSaveImage(kinectColorImage.getPixels(), ColourOutName);
 
 	if (TemporalFrameFilter.isValid())

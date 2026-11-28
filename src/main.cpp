@@ -91,6 +91,9 @@ int main(int argc, char* argv[]) {
 
 	const char* envDataPath = getenv("OF_DATA_PATH");
 	if (envDataPath && envDataPath[0] != '\0') {
+		if (!ofDirectory::doesDirectoryExist(envDataPath, false)) {
+			ofDirectory::createDirectory(envDataPath, false, true);
+		}
 		if (ofDirectory::doesDirectoryExist(envDataPath, false)) {
 			std::string p = ofFilePath::addTrailingSlash(envDataPath);
 			ofSetDataPathRoot(p);

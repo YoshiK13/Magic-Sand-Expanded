@@ -546,13 +546,25 @@ void SandSurfaceRenderer::onSaveModalEvent(ofxModalEvent e){
         ofLogVerbose("SandSurfaceRenderer") << "save cancel button pressed: Aborting" ;
     }   else if (e.type == ofxModalEvent::CONFIRM){
         string filen = saveModal->getTextInput();
-        std::size_t found = filen.find(".xml");
-        if (found == std::string::npos)
+        const std::size_t first = filen.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) {
+            ofLogWarning("SandSurfaceRenderer") << "onSaveModalEvent(): empty colormap filename ignored";
+            return;
+        }
+        const std::size_t last = filen.find_last_not_of(" \t\r\n");
+        filen = filen.substr(first, last - first + 1);
+        if (filen.size() < 4 || filen.substr(filen.size() - 4) != ".xml") {
             filen += ".xml";
-        heightMap.saveFile(colorMapPath+filen);
-        colorMapFilesList.push_back(filen);
-        gui2->getDropdown("Load Color Map")->setOptions(colorMapFilesList);
-        ofLogVerbose("SandSurfaceRenderer") << "save confirm button pressed, filename: " << filen;
+        }
+        if (heightMap.saveFile(colorMapPath + filen)) {
+            if (std::find(colorMapFilesList.begin(), colorMapFilesList.end(), filen) == colorMapFilesList.end()) {
+                colorMapFilesList.push_back(filen);
+                gui2->getDropdown("Load Color Map")->setOptions(colorMapFilesList);
+            }
+            ofLogVerbose("SandSurfaceRenderer") << "save confirm button pressed, filename: " << filen;
+        } else {
+            ofLogError("SandSurfaceRenderer") << "Failed to save colormap file: " << colorMapPath + filen;
+        }
     }
 }
 
@@ -577,13 +589,18 @@ bool SandSurfaceRenderer::loadSettings(){
 
 bool SandSurfaceRenderer::saveSettings(){
     string settingsFile = "settings/sandSurfaceRendererSettings.xml";
+    ensureParentDirectory(settingsFile, true);
 
     ofXml xml;
     auto root = xml.appendChild("SURFACERENDERERSETTINGS");
     root.appendChild("colorMapFile").set(colorMapFile);
     root.appendChild("drawContourLines").set(drawContourLines);
     root.appendChild("contourLineDistance").set(contourLineDistance);
-    return xml.save(settingsFile);
+    bool ok = xml.save(settingsFile);
+    if (!ok) {
+        ofLogError("SandSurfaceRenderer") << "Failed to save settings to " << ofToDataPath(settingsFile, true);
+    }
+    return ok;
 }
 
 

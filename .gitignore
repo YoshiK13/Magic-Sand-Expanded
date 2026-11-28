@@ -24,9 +24,11 @@ bld/
 bin/*
 !bin/data/
 bin/data/**/[Dd]ebug[Ff]iles/*
+!bin/data/**/[Dd]ebug[Ff]iles/.gitkeep
 bin/data/settings/*.xml
 **.DS_Store
 **scores.xml
+bin/data/mapGame/Scores/*.png
 
 # Visual Studio 2015 cache/options directory
 .vs/
@@ -204,6 +206,7 @@ Dockerfile.build
 build_inside_docker.sh
 AppDir/
 Magic-Sand-x86_64.AppImage
+*.AppImage
 orleans.codegen.cs
 
 # Since there are multiple workflows, uncomment next line to ignore bower_components

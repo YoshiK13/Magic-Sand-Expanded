@@ -58,7 +58,8 @@ bool ColorMap::updateColormap() {
         if(r<numEntries)
         {
             /* Interpolate linearly: */
-            float w=float((val-heightMapKeys[l].height)/(heightMapKeys[r].height-heightMapKeys[l].height));
+            double denom = heightMapKeys[r].height - heightMapKeys[l].height;
+            float w = (denom > 0.0) ? float((val - heightMapKeys[l].height) / denom) : 0.0f;
             ofColor tempcol = heightMapKeys[l].color*(1.0f-w)+heightMapKeys[r].color*w;
             entries.setColor(i,0,tempcol);
         }
@@ -145,7 +146,7 @@ bool ColorMap::loadFile(string filename) {
             settings.pushTag("key", i);
             
             ofPoint p;
-            float h = settings.getValue("height", 0);
+            float h = static_cast<float>(settings.getValue("height", 0.0));
             unsigned char r = static_cast<unsigned char>(ofClamp(settings.getValue("color-r", 0), 0, 255));
             unsigned char g = static_cast<unsigned char>(ofClamp(settings.getValue("color-g", 0), 0, 255));
             unsigned char b = static_cast<unsigned char>(ofClamp(settings.getValue("color-b", 0), 0, 255));
@@ -172,7 +173,11 @@ bool ColorMap::loadFile(string filename) {
     return updateColormap();
 }
 
-void ColorMap::saveFile(string filename) {
+bool ColorMap::saveFile(string filename) {
+    std::string dir = ofFilePath::getEnclosingDirectory(ofToDataPath(filename, true), false);
+    if (!dir.empty() && !ofDirectory::doesDirectoryExist(dir, false)) {
+        ofDirectory::createDirectory(dir, false, true);
+    }
     ofxXmlSettings positions;
     positions.addTag("keys");
     positions.pushTag("keys");
@@ -189,7 +194,11 @@ void ColorMap::saveFile(string filename) {
         positions.popTag();//pop position
     }
     positions.popTag(); //pop position
-    positions.saveFile(filename);
+    bool saved = positions.saveFile(filename);
+    if (!saved) {
+        ofLogError("ColorMap") << "Failed to save colormap to " << ofToDataPath(filename, true);
+    }
+    return saved;
 }
 
 bool ColorMap::createFile(string filename) {
@@ -231,7 +240,13 @@ bool ColorMap::createFile(string filename) {
         positions.popTag();//pop position
     }
     positions.popTag(); //pop position
-    positions.saveFile(filename);
+    std::string dir = ofFilePath::getEnclosingDirectory(ofToDataPath(filename, true), false);
+    if (!dir.empty() && !ofDirectory::doesDirectoryExist(dir, false)) {
+        ofDirectory::createDirectory(dir, false, true);
+    }
+    if (!positions.saveFile(filename)) {
+        ofLogWarning("ColorMap") << "Could not write default colormap file to " << ofToDataPath(filename, true);
+    }
     
     min = heightMapKeys.front().height;
     max = heightMapKeys.back().height;

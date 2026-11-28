@@ -117,6 +117,11 @@ void CReferenceMapHandler::PermuteMapOrder()
 bool CReferenceMapHandler::WriteToFile()
 {
 	std::string refName = "mapGame/ReferenceData/MapReferenceSettings.xml";
+	std::string dir = ofFilePath::getEnclosingDirectory(ofToDataPath(refName, true), false);
+	if (!dir.empty() && !ofDirectory::doesDirectoryExist(dir, false))
+	{
+		ofDirectory::createDirectory(dir, false, true);
+	}
 
 	ofXml XMLOut;
 	auto root = XMLOut.appendChild("MapReferenceSettings");
@@ -132,7 +137,12 @@ bool CReferenceMapHandler::WriteToFile()
 		mapNode.appendChild("GroundTruth").set(ReferenceMaps[i]);
 	}
 
-	return XMLOut.save(refName);
+	bool ok = XMLOut.save(refName);
+	if (!ok)
+	{
+		ofLogError("CReferenceMapHandler") << "Failed to save reference settings to " << ofToDataPath(refName, true);
+	}
+	return ok;
 }
 
 

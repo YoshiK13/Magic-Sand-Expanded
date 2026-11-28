@@ -30,15 +30,10 @@ CMapGameController::CMapGameController()
 	DataBaseDir = "mapGame/";
 	setDebug(false);
 
-	int xmin = 0;
-	int ymin = 0;
-	int xmax = 640;
-	int ymax = 480;
-
 	MinSearchAngle = 180 - 45;
 	MaxSearchAngle = 180 + 45;
 
-	ROI = cv::Rect(xmin, ymin, xmax - xmin, ymax - ymin);
+	ROI = cv::Rect(0, 0, 640, 480);
 	ShowScore = false;
 	ButtonPressTime = -1;
 
@@ -56,12 +51,6 @@ void CMapGameController::setup(std::shared_ptr<KinectProjector> const& k)
 {
 	kinectProjector = k;
 
-	std::string SplashScreenFname = DataBaseDir + "art/IslandGameSplashScreen.png";
-	if (!splashScreen.load(SplashScreenFname))
-	{
-		ofLogVerbose("CMapGameController") << "could not read splash screen: " << SplashScreenFname;
-	}
-
 	ofTrueTypeFont::setGlobalDpi(72);
 	if (!scoreFont.load("verdana.ttf", 64))
 		std::cout << "Could not read font verdana.ttf" << std::endl;
@@ -71,6 +60,12 @@ void CMapGameController::setup(std::shared_ptr<KinectProjector> const& k)
 	//if (!nameFont.loadFont("cooperBlack.ttf", 64))
 	//	std::cout << "Could not read font cooperBlack.ttf" << std::endl;
 
+	std::string SplashScreenFname = DataBaseDir + "art/IslandGameSplashScreen.png";
+	if (!splashScreen.load(SplashScreenFname))
+	{
+		ofLogVerbose("CMapGameController") << "could not read splash screen: " << SplashScreenFname;
+	}
+
 	referenceMapHandler.Init();
 	referenceMapHandler.SetCycleMode(2);
 	int nRefMaps = referenceMapHandler.ReferenceMaps.size();
@@ -79,7 +74,7 @@ void CMapGameController::setup(std::shared_ptr<KinectProjector> const& k)
 
 	for (int i = 0; i < nRefMaps; i++)
 	{
-		std::string tfname = ofToDataPath(DataBaseDir + "Scores/" + referenceMapHandler.ReferenceMaps[i] + "_scores.xml");
+		std::string tfname = DataBaseDir + "Scores/" + referenceMapHandler.ReferenceMaps[i] + "_scores.xml";
 		scoreFileNames[i] = tfname;
 
 		scoreTrackers[i].LoadScoresXML(scoreFileNames[i]);
@@ -788,6 +783,7 @@ bool CMapGameController::GetActualBinaryLandImage()
 
 	if (debugOn)
 	{
+		ofxCSG::ensureParentDirectory(BinOutName, true);
 		ofSaveImage(BinaryLandImage.getPixels(), BinOutName);
 	}
 	
@@ -797,9 +793,8 @@ bool CMapGameController::GetActualBinaryLandImage()
 
 void CMapGameController::RemoveBorderBlobs(cv::Mat& image)
 {
-	if (image.rows < 2 || image.cols < 2)
+	if (image.empty() || image.rows < 2 || image.cols < 2)
 		return;
-
 	const uchar white(255);
 
 	// do top and bottom row
@@ -836,6 +831,7 @@ bool CMapGameController::WriteGreyOpenCVMat(cv::Mat &img, const std::string &fna
 	unsigned char *input = (unsigned char*)(t.data);
 	ofxCvGrayscaleImage img2;
 	img2.setFromPixels(input, t.cols, t.rows);
+	ofxCSG::ensureParentDirectory(fname, true);
 	ofSaveImage(img2.getPixels(), fname);
 	return true;
 }
@@ -848,6 +844,7 @@ bool CMapGameController::WriteRGBOpenCVMat(cv::Mat &img, const std::string &fnam
 	unsigned char *input = (unsigned char*)(t.data);
 	ofxCvColorImage img2;
 	img2.setFromPixels(input, t.cols, t.rows);
+	ofxCSG::ensureParentDirectory(fname, true);
 	ofSaveImage(img2.getPixels(), fname);
 	return true;
 }
@@ -1361,8 +1358,8 @@ bool CMapGameController::MatchMap()
 	std::string referenceImage = DataBaseDir + "ReferenceData/" + RefMap + ".png";
 	std::string ScaledTransRef = debugBaseDir + RefMap + "_GT_scaled_trans.png";
 	std::string BestMatchOut = debugBaseDir + "BestMatchImage.png";
-	std::string LMsinOrgDepthOut = ofToDataPath(debugBaseDir + "LMsinRawDepthImage.txt");
-	std::string LMsinRefOut = ofToDataPath(debugBaseDir + "LMsinReferenceImage.txt");
+	std::string LMsinOrgDepthOut = ofToDataPath(debugBaseDir + "LMsinRawDepthImage.txt", true);
+	std::string LMsinRefOut = ofToDataPath(debugBaseDir + "LMsinReferenceImage.txt", true);
 
 	cv::Mat fMap;
 	if (BinaryLandImage.width == 0)
@@ -1570,6 +1567,7 @@ bool CMapGameController::MatchMap()
 
 	if (debugOn)
 	{
+		ofxCSG::ensureParentDirectory(LMsinOrgDepthOut, false);
 		std::ofstream fost2(LMsinOrgDepthOut.c_str());
 		std::ofstream fost3(LMsinRefOut.c_str());
 		for (int i = 0; i < goodIds.size(); i++)
@@ -1686,13 +1684,11 @@ bool CMapGameController::UpdateScores()
 
 		ofLogVerbose("AcquireScoreImage") << "writing score image ";
 
-		ofImage tempImage;
 		ofPixels tempPixels;
 		fboProjWindow.readToPixels(tempPixels);
 
-		tempImage.setFromPixels(tempPixels);
-
-		ofSaveImage(tempImage, fname);
+		ofxCSG::ensureParentDirectory(fname, true);
+		ofSaveImage(tempPixels, fname);
 
 		ofLogVerbose("AcquireScoreImage") << "wrote score image ";
 	}

@@ -123,7 +123,6 @@ class CBoidGameController : public BaseGameController
 
 		void SetupGameSequence();
 
-		bool debugOn;
 		std::string debugBaseDir;
 
 		void addNewFish();
