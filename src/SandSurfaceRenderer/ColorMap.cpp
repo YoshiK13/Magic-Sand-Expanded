@@ -24,6 +24,9 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #include "ColorMap.h"
 
 bool ColorMap::updateColormap() {
+    if (heightMapKeys.size() < 2) {
+        return false;
+    }
     if (entries.isAllocated())
         entries.clear();
     entries.allocate(numEntries, 1, 3);
@@ -71,7 +74,7 @@ bool ColorMap::updateColormap() {
 
 bool ColorMap::scaleRange(float factor)
 {
-    for (auto k : heightMapKeys)
+    for (auto& k : heightMapKeys)
         k.height *= factor;
     min *= factor;
     max *= factor;
@@ -143,9 +146,9 @@ bool ColorMap::loadFile(string filename) {
             
             ofPoint p;
             float h = settings.getValue("height", 0);
-            char r = settings.getValue("color-r", 0);
-            char g = settings.getValue("color-g", 0);
-            char b = settings.getValue("color-b", 0);
+            unsigned char r = static_cast<unsigned char>(ofClamp(settings.getValue("color-r", 0), 0, 255));
+            unsigned char g = static_cast<unsigned char>(ofClamp(settings.getValue("color-g", 0), 0, 255));
+            unsigned char b = static_cast<unsigned char>(ofClamp(settings.getValue("color-b", 0), 0, 255));
             ofColor c = ofColor(r, g, b);
             heightMapKeys.push_back(HeightMapKey(h, c));
             settings.popTag();
@@ -155,6 +158,11 @@ bool ColorMap::loadFile(string filename) {
     }
     else{
         ofLogError("HightMapKey file did not load!");
+        return false;
+    }
+
+    if (heightMapKeys.empty()) {
+        ofLogError("ColorMap") << "No keys found in colormap file: " << filename;
         return false;
     }
 

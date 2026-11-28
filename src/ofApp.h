@@ -21,6 +21,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #pragma once
 
+#include <memory>
 #include "ofMain.h"
 #include "ofxDatGui.h"
 #include "KinectProjector/KinectProjector.h"
@@ -55,7 +56,7 @@ public:
 
 private:
 	std::shared_ptr<KinectProjector> kinectProjector;
-	SandSurfaceRenderer* sandSurfaceRenderer;
+	std::unique_ptr<SandSurfaceRenderer> sandSurfaceRenderer;
 	CMapGameController mapGameController;
 	CBoidGameController boidGameController;
 

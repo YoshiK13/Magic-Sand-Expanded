@@ -30,9 +30,26 @@ using namespace ofxCSG;
 
 SandSurfaceRenderer::SandSurfaceRenderer(std::shared_ptr<KinectProjector> const& k, std::shared_ptr<ofAppBaseWindow> const& p)
 :settingsLoaded(false),
-editColorMap(false){
+surfaceDirty(true),
+editColorMap(false),
+gui(nullptr),
+gui2(nullptr),
+gui3(nullptr),
+colorList(nullptr),
+selectedColor(0){
     kinectProjector = k;
     projWindow = p;
+}
+
+SandSurfaceRenderer::~SandSurfaceRenderer(){
+    delete gui;
+    delete gui2;
+    delete gui3;
+    delete colorList;
+    gui = nullptr;
+    gui2 = nullptr;
+    gui3 = nullptr;
+    colorList = nullptr;
 }
 
 void SandSurfaceRenderer::setup(bool sdisplayGui){
@@ -144,6 +161,7 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
     // Setup range, base plane and conversion matrices
     updateConversionMatrices();
     updateRangesAndBasePlane();
+    surfaceDirty = true;
 }
 
 void SandSurfaceRenderer::exit(ofEventArgs& e){
@@ -192,7 +210,7 @@ void SandSurfaceRenderer::setupMesh(){
         {
             ofPoint pt = ofPoint(x+kinectROI.x,y+kinectROI.y,0.0f)-ofPoint(0.5,0.5,0); // We move of a half pixel to center the color pixel (more beautiful)
             mesh.addVertex(pt); // make a new vertex
-            mesh.addTexCoord(pt);
+            mesh.addTexCoord(ofVec2f(pt.x, pt.y));
         }
     for(unsigned int y=0;y<meshheight-1;y++)
         for(unsigned int x=0;x<meshwidth-1;x++)
@@ -205,22 +223,34 @@ void SandSurfaceRenderer::setupMesh(){
             mesh.addIndex((x+1)+(y+1)*meshwidth); // 11
             mesh.addIndex(x+(y+1)*meshwidth);     // 10
         }
+    surfaceDirty = true;
 }
 
 void SandSurfaceRenderer::update(){
     // Update Renderer state if needed
-    //if (kinectProjector->isROIUpdated() || kinectProjector->getKinectROI() != kinectROI)
-	if (kinectProjector->getKinectROI() != kinectROI)
+	if (kinectProjector->getKinectROI() != kinectROI) {
 		setupMesh();
-    if (kinectProjector->isBasePlaneUpdated())
+        surfaceDirty = true;
+    }
+    if (kinectProjector->isBasePlaneUpdated()) {
         updateRangesAndBasePlane();
-    if (kinectProjector->isCalibrationUpdated())
+        surfaceDirty = true;
+    }
+    if (kinectProjector->isCalibrationUpdated()) {
         updateConversionMatrices();
+        surfaceDirty = true;
+    }
+    if (kinectProjector->isNewFrame()) {
+        surfaceDirty = true;
+    }
     
-    // Draw sandbox
-    if (drawContourLines)
-        prepareContourLinesFbo();
-    drawSandbox();
+    // Draw sandbox only when depth frame or rendering parameters changed
+    if (surfaceDirty) {
+        if (drawContourLines)
+            prepareContourLinesFbo();
+        drawSandbox();
+        surfaceDirty = false;
+    }
     
     // GUI
 	if (displayGui) {
@@ -268,7 +298,7 @@ void SandSurfaceRenderer::drawProjectorWindow(){
 
 void SandSurfaceRenderer::drawSandbox() {
     fboProjWindow.begin();
-    ofBackground(0);
+    ofClear(0, 0, 0, 255);
     kinectProjector->bind();
     heightMapShader.begin();
     heightMapShader.setUniformTexture("tex0", kinectProjector->getTexture(), 0);
@@ -443,11 +473,13 @@ void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
         gui3->getColorPicker("ColorPicker")->setColor(undoColor);
         updateColorListColor(i, j);
     }
+    surfaceDirty = true;
 }
 
 void SandSurfaceRenderer::onToggleEvent(ofxDatGuiToggleEvent e){
     if (e.target->is("Contour lines")) {
         drawContourLines = e.checked;
+        surfaceDirty = true;
     } else if (e.target->is("Edit")) {
         editColorMap = e.checked;
     }
@@ -459,6 +491,7 @@ void SandSurfaceRenderer::onColorPickerEvent(ofxDatGuiColorPickerEvent e){
         int j = heightMap.size()-1-i;
         heightMap.setColorKey(j, e.color);
         updateColorListColor(i, j);
+        surfaceDirty = true;
     }
 }
 
@@ -466,11 +499,13 @@ void SandSurfaceRenderer::onSliderEvent(ofxDatGuiSliderEvent e){
     if (e.target->is("Contour lines distance")) {
         contourLineDistance = e.value;
         contourLineFactor = contourLineFboScale/contourLineDistance;        
+        surfaceDirty = true;
     } else if (e.target->is("Height")) {
         int i = selectedColor;
         int j = heightMap.size()-1-i;
         heightMap.setHeightKey(j, e.value);
         colorList->get(i)->setLabel("Height: "+ofToString(e.value));
+        surfaceDirty = true;
     }
 }
 
@@ -478,6 +513,7 @@ void SandSurfaceRenderer::onDropdownEvent(ofxDatGuiDropdownEvent e){
     colorMapFile = e.target->getLabel();
     heightMap.loadFile(colorMapPath+e.target->getLabel());
     populateColorList();
+    surfaceDirty = true;
 }
 
 void SandSurfaceRenderer::onScrollViewEvent(ofxDatGuiScrollViewEvent e){

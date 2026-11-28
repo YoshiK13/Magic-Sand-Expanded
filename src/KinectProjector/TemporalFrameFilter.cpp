@@ -1,5 +1,5 @@
 /***********************************************************************
-TemporalFrameFilter.h - Takes care of temporal filtering of colour images
+TemporalFrameFilter.cpp - Takes care of temporal filtering of colour images
 Copyright (c) 2016-2017 Thomas Wolf and Rasmus R. Paulsen (people.compute.dtu.dk/rapa)
 
 This file is part of the Magic Sand.
@@ -15,7 +15,7 @@ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
 General Public License for more details.
 
 You should have received a copy of the GNU General Public License along
-with the Magic Sand; if not, write to the Free Software
+with the Augmented Reality Sandbox; if not, write to the Free Software
 Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 ***********************************************************************/
 
@@ -28,9 +28,6 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 CTemporalFrameFilter::CTemporalFrameFilter()
 {
-	medianImg = nullptr;
-	imgDataBuffer = nullptr;
-	imgDataBufferCol = nullptr;
 	currentFrame = 0;
 	validBuffer = false;
 	sizeX = 0;
@@ -46,31 +43,38 @@ CTemporalFrameFilter::~CTemporalFrameFilter()
 void CTemporalFrameFilter::Init(int sx, int sy, int frames)
 {
 	ClearData();
+	if (sx <= 0 || sy <= 0 || frames <= 0) {
+		return;
+	}
 	sizeX = sx;
 	sizeY = sy;
 	nFrames = frames;
-	imgDataBuffer = new unsigned char[sx * sy * frames];
-	medianImg = new unsigned char[sx * sy];
-	imgDataBufferCol = new unsigned char[sx * sy * 3 * frames];
+	const size_t pixelCount = static_cast<size_t>(sx) * static_cast<size_t>(sy);
+	imgDataBuffer.assign(pixelCount * static_cast<size_t>(frames), 0);
+	medianImg.assign(pixelCount, 0);
+	imgDataBufferCol.assign(pixelCount * 3 * static_cast<size_t>(frames), 0);
 	validBuffer = false;
 	currentFrame = 0;
 }
 
-void CTemporalFrameFilter::NewFrame(unsigned char* imgData, int sx, int sy, int nFrames)
+void CTemporalFrameFilter::NewFrame(unsigned char* imgData, int sx, int sy, int frames)
 {
-	if (!imgDataBuffer)
+	if (!imgData || sx <= 0 || sy <= 0 || frames <= 0) {
+		return;
+	}
+	if (imgDataBuffer.empty() || sx != sizeX || sy != sizeY || frames != nFrames)
 	{
-		ofLogVerbose("CTemporalFrameFilter") << "NewFrame(): No buffer allocated: allocating";
-		Init(sx, sy, nFrames);
+		ofLogVerbose("CTemporalFrameFilter") << "NewFrame(): No buffer allocated or size changed: allocating";
+		Init(sx, sy, frames);
 	}
 	int offset = currentFrame * sizeX * sizeY;
-	for (int i = 0; i < sizeX *sizeY; i++)
+	for (int i = 0; i < sizeX * sizeY; i++)
 	{
 		unsigned char R = imgData[3*i];
 		unsigned char G = imgData[3 * i+1];
 		unsigned char B = imgData[3 * i+2];
-		double IV = (R + G + B) / 3;
-		imgDataBuffer[offset + i] = (unsigned char)IV;
+		double IV = (R + G + B) / 3.0;
+		imgDataBuffer[offset + i] = static_cast<unsigned char>(IV);
 	}
 
 	currentFrame++;
@@ -82,15 +86,18 @@ void CTemporalFrameFilter::NewFrame(unsigned char* imgData, int sx, int sy, int 
 }
 
 
-void CTemporalFrameFilter::NewColFrame(unsigned char* imgData, int sx, int sy, int nFrames /*= 15*/)
+void CTemporalFrameFilter::NewColFrame(unsigned char* imgData, int sx, int sy, int frames /*= 15*/)
 {
-	if (!imgDataBufferCol)
+	if (!imgData || sx <= 0 || sy <= 0 || frames <= 0) {
+		return;
+	}
+	if (imgDataBufferCol.empty() || sx != sizeX || sy != sizeY || frames != nFrames)
 	{
-		std::cerr << "CTemporalFrameFilter::NewFrame: No color buffer allocated: allocating" << std::endl;
-		Init(sx, sy, nFrames);
+		ofLogVerbose("CTemporalFrameFilter") << "NewColFrame(): No color buffer allocated or size changed: allocating";
+		Init(sx, sy, frames);
 	}
 	int offset = currentFrame * sizeX * sizeY * 3;
-	for (int i = 0; i < sizeX *sizeY; i++)
+	for (int i = 0; i < sizeX * sizeY; i++)
 	{
 		unsigned char R = imgData[3 * i];
 		unsigned char G = imgData[3 * i + 1];
@@ -120,21 +127,9 @@ bool CTemporalFrameFilter::isValid()
 
 void CTemporalFrameFilter::ClearData()
 {
-	if (imgDataBuffer)
-	{
-		delete[] imgDataBuffer;
-		imgDataBuffer = nullptr;
-	}
-	if (medianImg)
-	{
-		delete[] medianImg;
-		medianImg = nullptr;
-	}
-	if (imgDataBufferCol)
-	{
-		delete[] imgDataBufferCol;
-		imgDataBufferCol = nullptr;
-	}
+	imgDataBuffer.clear();
+	medianImg.clear();
+	imgDataBufferCol.clear();
 
 	currentFrame = 0;
 	validBuffer = false;
@@ -163,7 +158,7 @@ unsigned char* CTemporalFrameFilter::getMedianFilteredImage()
 	if (!ComputeMedianImage())
 		return nullptr;
 
-	return medianImg;
+	return medianImg.data();
 }
 
 unsigned char* CTemporalFrameFilter::getAverageFilteredColImage()
@@ -171,13 +166,13 @@ unsigned char* CTemporalFrameFilter::getAverageFilteredColImage()
 	if (!ComputeAverageImageCol())
 		return nullptr;
 
-	return medianImg;
+	return medianImg.data();
 
 }
 
 bool CTemporalFrameFilter::ComputeMedianImage()
 {
-	if (!validBuffer)
+	if (!validBuffer || nFrames <= 0 || imgDataBuffer.empty() || medianImg.empty())
 		return false;
 
 	std::vector<unsigned char> tvals(nFrames);
@@ -192,7 +187,7 @@ bool CTemporalFrameFilter::ComputeMedianImage()
 				int idx = offset + y*sizeX + x;
 				tvals[f] = imgDataBuffer[idx];
 			}
-			unsigned char med = (unsigned char)median(tvals);
+			unsigned char med = static_cast<unsigned char>(median(tvals));
 			int idx2 = y*sizeX + x;	
 			medianImg[idx2] = med;
 		}
@@ -203,7 +198,7 @@ bool CTemporalFrameFilter::ComputeMedianImage()
 
 bool CTemporalFrameFilter::ComputeAverageImageCol()
 {
-	if (!validBuffer && nFrames > 0)
+	if (!validBuffer || nFrames <= 0 || imgDataBufferCol.empty() || medianImg.empty())
 		return false;
 
 	for (int y = 0; y < sizeY; y++)
@@ -229,7 +224,7 @@ bool CTemporalFrameFilter::ComputeAverageImageCol()
 			GSum /= nFrames;
 			BSum /= nFrames;
 
-			unsigned char val = (unsigned char)((RSum + GSum + BSum) / 3.0);
+			unsigned char val = static_cast<unsigned char>((RSum + GSum + BSum) / 3.0);
 			int idx2 = y*sizeX + x;
 			medianImg[idx2] = val;
 		}

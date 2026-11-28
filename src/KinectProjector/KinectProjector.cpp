@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 ***********************************************************************/
 
 #include "KinectProjector.h"
+#include <algorithm>
 #include <sstream>
 
 using namespace ofxCSG;
@@ -41,12 +42,27 @@ drawKinectView(false),
 drawKinectColorView(true),
 isInverted(false)
 {
+	kinectOpened = false;
+	kinectStalled = false;
+	newFrameReceived = false;
+	gui = nullptr;
+	StatusGUI = nullptr;
+	fpsKinectText = nullptr;
 	doShowROIonProjector = false;
 	applicationState = APPLICATION_STATE_SETUP;
     projWindow = p;
 	TemporalFilteringType = 1;
-	DumpDebugFiles = true;
-	DebugFileOutDir = "DebugFiles//";
+	DumpDebugFiles = false;
+	DebugFileOutDir = "DebugFiles/";
+}
+
+KinectProjector::~KinectProjector()
+{
+	delete gui;
+	gui = nullptr;
+	delete StatusGUI;
+	StatusGUI = nullptr;
+	fpsKinectText = nullptr;
 }
 
 void KinectProjector::setup(bool sdisplayGui)
@@ -115,7 +131,7 @@ void KinectProjector::setup(bool sdisplayGui)
     kinectColorImage.allocate(kinectRes.x, kinectRes.y);
     thresholdedImage.allocate(kinectRes.x, kinectRes.y);
     
-	kpt = new ofxKinectProjectorToolkit(projRes, kinectRes);
+	kpt = std::make_unique<ofxKinectProjectorToolkit>(projRes, kinectRes);
 
 	// Try to detect and load saved calibration from XML if available
 	if (kpt->loadCalibration("settings/calibration.xml"))
@@ -172,11 +188,7 @@ void KinectProjector::setupGradientField(){
     gradFieldcols = kinectRes.x / gradFieldResolution;
     gradFieldrows = kinectRes.y / gradFieldResolution;
     
-    gradField = new ofVec2f[gradFieldcols*gradFieldrows];
-    ofVec2f* gfPtr=gradField;
-    for(unsigned int y=0;y<gradFieldrows;++y)
-        for(unsigned int x=0;x<gradFieldcols;++x,++gfPtr)
-            *gfPtr=ofVec2f(0);
+    gradField.assign(gradFieldcols * gradFieldrows, ofVec2f(0));
 }
 
 void KinectProjector::setGradFieldResolution(int sgradFieldResolution){
@@ -191,15 +203,23 @@ void KinectProjector::setGradFieldResolution(int sgradFieldResolution){
 // else it would be convenient just to call it in every update
 void KinectProjector::updateStatusGUI()
 {
-	if (kinectOpened)
-	{
-		StatusGUI->getLabel("Kinect Status")->setLabel("Kinect running");
-		StatusGUI->getLabel("Kinect Status")->setLabelColor(ofColor(0, 255, 0));
-	}
-	else
+	if (!StatusGUI)
+		return;
+
+	if (!kinectOpened)
 	{
 		StatusGUI->getLabel("Kinect Status")->setLabel("Kinect not found");
 		StatusGUI->getLabel("Kinect Status")->setLabelColor(ofColor(255, 0, 0));
+	}
+	else if (kinectStalled)
+	{
+		StatusGUI->getLabel("Kinect Status")->setLabel("Kinect stalled (retrying USB)");
+		StatusGUI->getLabel("Kinect Status")->setLabelColor(ofColor(255, 165, 0));
+	}
+	else
+	{
+		StatusGUI->getLabel("Kinect Status")->setLabel("Kinect running");
+		StatusGUI->getLabel("Kinect Status")->setLabelColor(ofColor(0, 255, 0));
 	}
 
 	if (ROIcalibrated)
@@ -269,41 +289,52 @@ void KinectProjector::update()
     basePlaneUpdated = false;
 //    ROIUpdated = false;
     projKinectCalibrationUpdated = false;
+    newFrameReceived = false;
 
-	// Try to open the kinect every 3. second if it is not yet open
-	float TimeStamp = ofGetElapsedTimef();
-	if (!kinectOpened && TimeStamp-lastKinectOpenTry > 3)
+	// Sync Kinect connection/watchdog state from grabber thread
+	bool currentOpened = kinectgrabber.isKinectOpened();
+	bool currentStalled = kinectgrabber.isKinectStalled();
+	if (currentOpened != kinectOpened || currentStalled != kinectStalled)
 	{
-		lastKinectOpenTry = TimeStamp;
-		kinectOpened = kinectgrabber.openKinect();
+		bool justOpened = currentOpened && !kinectOpened;
+		kinectOpened = currentOpened;
+		kinectStalled = currentStalled;
 
-		if (kinectOpened)
+		if (justOpened)
 		{
-			ofLogVerbose("KinectProjector") << "KinectProjector.update(): A Kinect was found ";
+			ofLogVerbose("KinectProjector") << "KinectProjector.update(): A Kinect was opened ";
 			kinectRes = kinectgrabber.getKinectSize();
-			kinectROI = ofRectangle(0, 0, kinectRes.x, kinectRes.y);
-			ofLogVerbose("KinectProjector") << "KinectProjector.update(): kinectROI " << kinectROI;
-
-			kinectgrabber.setupFramefilter(gradFieldResolution, maxOffset, kinectROI, spatialFiltering, followBigChanges, numAveragingSlots);
+			if (!ROIcalibrated)
+			{
+				kinectROI = ofRectangle(0, 0, kinectRes.x, kinectRes.y);
+			}
 			kinectWorldMatrix = kinectgrabber.getWorldMatrix();
+			ofLogVerbose("KinectProjector") << "KinectProjector.update(): kinectROI " << kinectROI;
 			ofLogVerbose("KinectProjector") << "KinectProjector.update(): kinectWorldMatrix: " << kinectWorldMatrix;
 
-			updateStatusGUI();
+			kinectgrabber.performInThread([roi = this->kinectROI, sf = this->spatialFiltering, fbc = this->followBigChanges, nas = this->numAveragingSlots, gfr = this->gradFieldResolution, mo = this->maxOffset](KinectGrabber & kg) {
+				kg.setupFramefilter(gfr, mo, roi, sf, fbc, nas);
+			});
 		}
+		updateStatusGUI();
 	}
 
 	if (displayGui)
 	{
-		gui->update();
-		StatusGUI->update();
+		if (gui)
+			gui->update();
+		if (StatusGUI)
+			StatusGUI->update();
 	}
 
     // Get images from kinect grabber
     ofFloatPixels filteredframe;
     if (kinectOpened && kinectgrabber.filtered.tryReceive(filteredframe)) 
 	{
+		newFrameReceived = true;
 		fpsKinect.newFrame();
-		fpsKinectText->setText(ofToString(fpsKinect.getFps(), 2));
+		if (displayGui && fpsKinectText)
+			fpsKinectText->setText(ofToString(fpsKinect.getFps(), 2));
 
 		FilteredDepthImage.setFromPixels(filteredframe.getData(), kinectRes.x, kinectRes.y);
         FilteredDepthImage.updateTexture();
@@ -314,14 +345,21 @@ void KinectProjector::update()
 		{
             kinectColorImage.setFromPixels(coloredframe);
 		
-			if (TemporalFilteringType == 0)
-				TemporalFrameFilter.NewFrame(kinectColorImage.getPixels().getData(), kinectColorImage.width, kinectColorImage.height);
-			else if (TemporalFilteringType == 1)
-				TemporalFrameFilter.NewColFrame(kinectColorImage.getPixels().getData(), kinectColorImage.width, kinectColorImage.height);
+			if (applicationState == APPLICATION_STATE_CALIBRATING || drawKinectColorView)
+			{
+				if (TemporalFilteringType == 0)
+					TemporalFrameFilter.NewFrame(kinectColorImage.getPixels().getData(), kinectColorImage.width, kinectColorImage.height);
+				else if (TemporalFilteringType == 1)
+					TemporalFrameFilter.NewColFrame(kinectColorImage.getPixels().getData(), kinectColorImage.width, kinectColorImage.height);
+			}
 		}
 
         // Get gradient field from kinect grabber
-        kinectgrabber.gradient.tryReceive(gradField);
+        std::vector<ofVec2f> newGradField;
+        if (kinectgrabber.gradient.tryReceive(newGradField))
+        {
+            gradField = std::move(newGradField);
+        }
         
         // Update grabber stored frame number
         kinectgrabber.lock();
@@ -439,7 +477,7 @@ void KinectProjector::mousePressed(int x, int y, int button)
 	else if (kinectOpened && drawKinectView)
 	{
 		int ind = y * kinectRes.x + x;
-		if (ind >= 0 && ind < FilteredDepthImage.getFloatPixelsRef().getTotalBytes())
+		if (ind >= 0 && ind < static_cast<int>(FilteredDepthImage.getFloatPixelsRef().size()))
 		{
 			float z = FilteredDepthImage.getFloatPixelsRef().getData()[ind];
 			std::cout << "Kinect depth (x, y, z) = (" << x << ", " << y << ", " << z << ")" << std::endl;
@@ -820,7 +858,7 @@ void KinectProjector::updateProjKinectAutoCalibration()
 		calibrationText = "Sea level plane estimated";
 		updateStatusGUI();
 
-        autoCalibPts = new ofPoint[10];
+        autoCalibPts.assign(10, ofPoint());
 		float cs = 4 * chessboardSize / 3; 
 		float css = 3 * chessboardSize / 4;
         ofPoint sc = ofPoint(projRes.x/2,projRes.y/2);
@@ -1141,9 +1179,7 @@ void KinectProjector::updateBasePlane()
         ofLogVerbose("KinectProjector") << "updateBasePlane(): smallROI is null, cannot compute base plane normal" ;
         return;
     }
-    ofVec4f pt;
-    ofVec3f* points;
-    points = new ofVec3f[sw*sh];
+    std::vector<ofVec3f> points(sw * sh);
     ofLogVerbose("KinectProjector") << "updateBasePlane(): Computing points in smallROI : " << sw*sh ;
     for (int x = 0; x<sw; x++){
         for (int y = 0; y<sh; y ++){
@@ -1151,7 +1187,7 @@ void KinectProjector::updateBasePlane()
         }
     }
     ofLogVerbose("KinectProjector") << "updateBasePlane(): Computing plane from points" ;
-    basePlaneEq = plane_from_points(points, sw*sh);
+    basePlaneEq = plane_from_points(points.data(), sw*sh);
 	if (basePlaneEq.x == 0 && basePlaneEq.y == 0 && basePlaneEq.z == 0)
 	{
 		ofLogVerbose("KinectProjector") << "updateBasePlane(): plane_from_points could not compute basePlane";
@@ -1180,9 +1216,7 @@ void KinectProjector::updateMaxOffset(){
         ofLogVerbose("KinectProjector") << "updateMaxOffset(): smallROI is null, cannot compute base plane normal" ;
         return;
     }
-    ofVec4f pt;
-    ofVec3f* points;
-    points = new ofVec3f[sw*sh];
+    std::vector<ofVec3f> points(sw * sh);
     ofLogVerbose("KinectProjector") << "updateMaxOffset(): Computing points in smallROI : " << sw*sh ;
     for (int x = 0; x<sw; x++){
         for (int y = 0; y<sh; y ++){
@@ -1190,7 +1224,7 @@ void KinectProjector::updateMaxOffset(){
         }
     }
     ofLogVerbose("KinectProjector") << "updateMaxOffset(): Computing plane from points" ;
-    ofVec4f eqoff = plane_from_points(points, sw*sh);
+    ofVec4f eqoff = plane_from_points(points.data(), sw*sh);
     maxOffset = -eqoff.w-maxOffsetSafeRange;
     maxOffsetBack = maxOffset;
     // Update max Offset
@@ -1303,6 +1337,8 @@ void KinectProjector::drawGradField()
             float y = rowPos*gradFieldResolution  + gradFieldResolution/2;
             ofVec2f projectedPoint = kinectCoordToProjCoord(x, y);
             int ind = colPos + rowPos * gradFieldcols;
+            if (ind < 0 || ind >= static_cast<int>(gradField.size()))
+                continue;
             ofVec2f v2 = gradField[ind];
             v2 *= arrowLength;
 
@@ -1433,7 +1469,11 @@ float KinectProjector::elevationToKinectDepth(float elevation, float x, float y)
 }
 
 ofVec2f KinectProjector::gradientAtKinectCoord(float x, float y){
-    int ind = static_cast<int>(floor(x/gradFieldResolution)) + gradFieldcols*static_cast<int>(floor(y/gradFieldResolution));
+    if (gradField.empty() || gradFieldcols <= 0 || gradFieldrows <= 0)
+        return ofVec2f(0);
+    int col = ofClamp(static_cast<int>(floor(x / gradFieldResolution)), 0, static_cast<int>(gradFieldcols) - 1);
+    int row = ofClamp(static_cast<int>(floor(y / gradFieldResolution)), 0, static_cast<int>(gradFieldrows) - 1);
+    int ind = col + gradFieldcols * row;
     fishInd = ind;
     return gradField[ind];
 }
@@ -1975,6 +2015,8 @@ void KinectProjector::ProcessChessBoardInput(ofxCvGrayscaleImage& image)
 		}
 	}
 	std::cout << "Min " << (int)minV << " max " << (int)maxV << std::endl;
+	if (maxV <= minV)
+		return;
 	double scale = 255.0 / (maxV - minV);
 
 	for (int y = 0; y < image.height; y++)
@@ -2022,56 +2064,7 @@ void KinectProjector::CheckAndNormalizeKinectROI()
 
 void KinectProjector::SaveFilteredDepthImageDebug()
 {
-	std::string rawValOutKC = ofToDataPath(DebugFileOutDir+ "RawValsKinectCoords.txt");
-	std::string rawValOutWC = ofToDataPath(DebugFileOutDir + "RawValsWorldCoords.txt");
-	std::string rawValOutHM = ofToDataPath(DebugFileOutDir + "RawValsHM.txt");
-	std::string BinOutName = DebugFileOutDir + "RawBinImg.png";
-	std::string DepthOutName = DebugFileOutDir + "RawDepthImg.png";
-
-	std::ofstream fostKC(rawValOutKC.c_str());
-	std::ofstream fostWC(rawValOutWC.c_str());
-	std::ofstream fostHM(rawValOutHM.c_str());
-
-	ofxCvFloatImage temp;
-	temp.setFromPixels(FilteredDepthImage.getFloatPixelsRef().getData(), kinectRes.x, kinectRes.y);
-	temp.setNativeScale(FilteredDepthImage.getNativeScaleMin(), FilteredDepthImage.getNativeScaleMax());
-	temp.convertToRange(0, 1);
-	ofxCvGrayscaleImage temp2;
-	temp2.setFromPixels(temp.getFloatPixelsRef());
-	ofSaveImage(temp2.getPixels(), DepthOutName);
-
-	float *imgData = FilteredDepthImage.getFloatPixelsRef().getData();
-
-	ofxCvGrayscaleImage BinImg;
-	BinImg.allocate(kinectRes.x, kinectRes.y);
-	unsigned char *binData = BinImg.getPixels().getData();
-
-	for (int y = 0; y < kinectRes.y; y++)
-	{
-		for (int x = 0; x < kinectRes.x; x++)
-		{
-			int IDX = y * kinectRes.x + x;
-			double val = imgData[IDX];
-
-			fostKC << val << std::endl;
-
-			// Kinect coords
-			ofVec4f kc = ofVec4f(x, y, val, 1);
-
-			// World coords
-			ofVec4f wc = kinectWorldMatrix*kc*kc.z;
-			fostWC << wc.x << " " << wc.y << " " << wc.z << std::endl;
-
-			float H = elevationAtKinectCoord(x, y);
-			fostHM << H << std::endl;
-
-			unsigned char BinOut = H > 0;
-
-			binData[IDX] = BinOut;
-		}
-	}
-
-	ofSaveImage(BinImg.getPixels(), BinOutName);
+	SaveFilteredDepthImage();
 }
 
 bool KinectProjector::getBinaryLandImage(ofxCvGrayscaleImage& BinImg)
@@ -2080,6 +2073,8 @@ bool KinectProjector::getBinaryLandImage(ofxCvGrayscaleImage& BinImg)
 		return false;
 
 	float *imgData = FilteredDepthImage.getFloatPixelsRef().getData();
+	if (!imgData)
+		return false;
 
 	BinImg.allocate(kinectRes.x, kinectRes.y);
 	unsigned char *binData = BinImg.getPixels().getData();
@@ -2089,11 +2084,10 @@ bool KinectProjector::getBinaryLandImage(ofxCvGrayscaleImage& BinImg)
 		for (int x = 0; x < kinectRes.x; x++)
 		{
 			int IDX = y * kinectRes.x + x;
-			double val = imgData[IDX];
 
 			float H = elevationAtKinectCoord(x, y);
 
-			unsigned char BinOut = 255 * (H > 0);
+			unsigned char BinOut = (H > 0) ? 255 : 0;
 
 			binData[IDX] = BinOut;
 		}
@@ -2140,15 +2134,17 @@ void KinectProjector::SaveFilteredDepthImage()
 	std::ofstream fostWC(rawValOutWC.c_str());
 	std::ofstream fostHM(rawValOutHM.c_str());
 
+	float *imgData = FilteredDepthImage.getFloatPixelsRef().getData();
+	if (!imgData)
+		return;
+
 	ofxCvFloatImage temp;
-	temp.setFromPixels(FilteredDepthImage.getFloatPixelsRef().getData(), kinectRes.x, kinectRes.y);
+	temp.setFromPixels(imgData, kinectRes.x, kinectRes.y);
 	temp.setNativeScale(FilteredDepthImage.getNativeScaleMin(), FilteredDepthImage.getNativeScaleMax());
 	temp.convertToRange(0, 1);
 	ofxCvGrayscaleImage temp2;
 	temp2.setFromPixels(temp.getFloatPixelsRef());
 	ofSaveImage(temp2.getPixels(), DepthOutName);
-
-	float *imgData = FilteredDepthImage.getFloatPixelsRef().getData();
 
 	ofxCvGrayscaleImage BinImg;
 	BinImg.allocate(kinectRes.x, kinectRes.y);
@@ -2173,7 +2169,7 @@ void KinectProjector::SaveFilteredDepthImage()
 			float H = elevationAtKinectCoord(x, y);
 			fostHM << H << std::endl;
 
-			unsigned char BinOut = H > 0;
+			unsigned char BinOut = (H > 0) ? 255 : 0;
 
 			binData[IDX] = BinOut;
 		}

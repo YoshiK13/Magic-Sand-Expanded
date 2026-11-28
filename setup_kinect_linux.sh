@@ -18,13 +18,14 @@ if [ "$1" = "--uninstall" ]; then
   echo " Removing Kinect v1 Linux configuration..."
   echo "=============================================="
   rm -f /etc/udev/rules.d/51-kinect.rules
+  rm -f /etc/modprobe.d/kinect-blacklist.conf
+  rm -f /etc/tmpfiles.d/kinect-usbfs.conf
+  rm -f /etc/modprobe.d/usbcore.conf
   if command -v udevadm > /dev/null 2>&1; then
     udevadm control --reload-rules || true
     udevadm trigger || true
   fi
-  rm -f /etc/tmpfiles.d/kinect-usbfs.conf
-  rm -f /etc/modprobe.d/usbcore.conf
-  echo "✓ Kinect v1 rules and persistence files removed successfully."
+  echo "✓ Kinect v1 rules, driver blacklist, and persistence files removed successfully."
   exit 0
 fi
 
@@ -32,56 +33,70 @@ echo "=============================================="
 echo " Configuring Kinect v1 support for Linux"
 echo "=============================================="
 
-# 1. Install udev rules
-echo "[1/3] Configuring udev rules in /etc/udev/rules.d/51-kinect.rules..."
+# 1. Install udev rules (permissions + disable USB autosuspend on device & parent hub)
+echo "[1/4] Configuring udev rules in /etc/udev/rules.d/51-kinect.rules..."
 cat << 'EOF' > /etc/udev/rules.d/51-kinect.rules
-# Kinect v1 (Xbox 360)
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02b0", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1"
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02ad", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1"
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02ae", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1"
+# Kinect v1 (Xbox 360 - Model 1414)
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02b0", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1", RUN+="/bin/sh -c 'echo on > /sys$devpath/../power/control 2>/dev/null || true'"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02ad", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1", RUN+="/bin/sh -c 'echo on > /sys$devpath/../power/control 2>/dev/null || true'"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02ae", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1", RUN+="/bin/sh -c 'echo on > /sys$devpath/../power/control 2>/dev/null || true'"
 
-# Kinect for Windows v1 (Model 1473 / K4W)
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c2", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1"
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02be", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1"
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02bf", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1"
+# Kinect for Windows v1 (Model 1473 / K4W - including alternate audio PIDs & internal hub)
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c2", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1", RUN+="/bin/sh -c 'echo on > /sys$devpath/../power/control 2>/dev/null || true'"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02be", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1", RUN+="/bin/sh -c 'echo on > /sys$devpath/../power/control 2>/dev/null || true'"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02bf", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1", RUN+="/bin/sh -c 'echo on > /sys$devpath/../power/control 2>/dev/null || true'"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c3", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1", RUN+="/bin/sh -c 'echo on > /sys$devpath/../power/control 2>/dev/null || true'"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02bb", MODE="0666", TAG+="uaccess", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1", RUN+="/bin/sh -c 'echo on > /sys$devpath/../power/control 2>/dev/null || true'"
+
+# Internal NEC USB 2.0 Hub inside Kinect v1 (prevents parent hub suspend in laptops)
+SUBSYSTEM=="usb", ATTR{idVendor}=="0409", ATTR{idProduct}=="005a", TEST=="power/control", ATTR{power/control}="on", ATTR{power/autosuspend}="-1", RUN+="/bin/sh -c 'echo on > /sys$devpath/../power/control 2>/dev/null || true'"
 EOF
 
 # Reload udev rules
 if command -v udevadm > /dev/null 2>&1; then
   udevadm control --reload-rules || true
   udevadm trigger || true
-  echo "✓ udev rules installed (with USB autosuspend disabled) and reloaded."
+  echo "✓ udev rules installed (all PIDs, parent hub autosuspend disabled) and reloaded."
 else
   echo "! udevadm not found; please restart the system to apply rules."
 fi
 
-# 2. Increase USB buffer memory in runtime (usbfs_memory_mb)
-echo "[2/3] Setting usbfs_memory_mb to 64 MB..."
+# 2. Prevent gspca_kinect kernel webcam driver from claiming the camera interface
+echo "[2/4] Blacklisting gspca_kinect kernel module (/etc/modprobe.d/kinect-blacklist.conf)..."
+mkdir -p /etc/modprobe.d
+cat << 'EOF' > /etc/modprobe.d/kinect-blacklist.conf
+# Prevent Linux V4L2 webcam driver from seizing Kinect camera before libfreenect/libusb
+blacklist gspca_kinect
+EOF
+if command -v modprobe > /dev/null 2>&1; then
+  modprobe -r gspca_kinect 2>/dev/null || true
+fi
+echo "✓ gspca_kinect blacklisted and unloaded (if present)."
+
+# 3. Increase USB buffer memory in runtime (usbfs_memory_mb=128)
+echo "[3/4] Setting usbfs_memory_mb to 128 MB..."
 if [ -f /sys/module/usbcore/parameters/usbfs_memory_mb ]; then
-  echo 64 > /sys/module/usbcore/parameters/usbfs_memory_mb
-  echo "✓ USB buffer memory temporarily set to 64 MB."
+  echo 128 > /sys/module/usbcore/parameters/usbfs_memory_mb
+  echo "✓ USB buffer memory temporarily set to 128 MB."
 else
   echo "! usbcore module parameter path not available at runtime."
 fi
 
-# 3. Configure non-invasive persistence for usbfs_memory_mb=64 (multi-distro standard)
-echo "[3/3] Configuring non-invasive persistence for usbfs_memory_mb=64..."
+# 4. Configure non-invasive persistence for usbfs_memory_mb=128 (multi-distro standard)
+echo "[4/4] Configuring non-invasive persistence for usbfs_memory_mb=128..."
 
 PERSIST_OK=false
 
-# A) systemd-tmpfiles (PRIMARY standard — works on Fedora, Arch, Ubuntu, Debian, SUSE, Pop!_OS, etc.)
-#    Writes the value to /sys/ on every boot via standard systemd service, without modifying bootloaders.
 if command -v systemd-tmpfiles > /dev/null 2>&1; then
   mkdir -p /etc/tmpfiles.d
-  echo "w /sys/module/usbcore/parameters/usbfs_memory_mb - - - - 64" > /etc/tmpfiles.d/kinect-usbfs.conf
+  echo "w /sys/module/usbcore/parameters/usbfs_memory_mb - - - - 128" > /etc/tmpfiles.d/kinect-usbfs.conf
   systemd-tmpfiles --create /etc/tmpfiles.d/kinect-usbfs.conf 2>/dev/null || true
   echo "✓ systemd-tmpfiles configured (/etc/tmpfiles.d/kinect-usbfs.conf)."
   PERSIST_OK=true
 fi
 
-# B) modprobe.d (fallback for distributions where usbcore is loaded as a kernel module)
 if [ -d /etc/modprobe.d ]; then
-  echo "options usbcore usbfs_memory_mb=64" > /etc/modprobe.d/usbcore.conf
+  echo "options usbcore usbfs_memory_mb=128" > /etc/modprobe.d/usbcore.conf
   echo "✓ File /etc/modprobe.d/usbcore.conf configured (applies if usbcore is a module)."
 fi
 

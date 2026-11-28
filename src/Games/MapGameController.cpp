@@ -28,29 +28,17 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 CMapGameController::CMapGameController()
 {
 	DataBaseDir = "mapGame/";
-	setDebug(true);
-
-	int xmin = 0;
-	int ymin = 0;
-	int xmax = 640;
-	int ymax = 480;
+	setDebug(false);
 
 	MinSearchAngle = 180 - 45;
 	MaxSearchAngle = 180 + 45;
 
-	ROI = cv::Rect(xmin, ymin, xmax - xmin, ymax - ymin);
-	referenceMapHandler.Init();
+	ROI = cv::Rect(0, 0, 640, 480);
 	ShowScore = false;
 	ButtonPressTime = -1;
 
-	std::string SplashScreenFname = DataBaseDir + "art/IslandGameSplashScreen.png";
-	if (!splashScreen.loadImage(SplashScreenFname))
-	{
-		ofLogVerbose("CMapGameController()") << "could not read splash screen ";
-	}
-
 	CheckedForIsland = 0;
-	LastTimeEvent = ofGetElapsedTimef();;
+	LastTimeEvent = ofGetElapsedTimef();
 	doShowMatchResultContourLines = true;
 	SetupGameSequence();
 }
@@ -71,6 +59,12 @@ void CMapGameController::setup(std::shared_ptr<KinectProjector> const& k)
 
 	//if (!nameFont.loadFont("cooperBlack.ttf", 64))
 	//	std::cout << "Could not read font cooperBlack.ttf" << std::endl;
+
+	std::string SplashScreenFname = DataBaseDir + "art/IslandGameSplashScreen.png";
+	if (!splashScreen.loadImage(SplashScreenFname))
+	{
+		ofLogVerbose("CMapGameController::setup()") << "could not read splash screen ";
+	}
 
 	referenceMapHandler.Init();
 	referenceMapHandler.SetCycleMode(2);
@@ -769,12 +763,12 @@ void CMapGameController::setDebug(bool flag)
 
 	if (flag)
 	{
-		std::string BaseDir = "data//mapGame//DebugFiles//";
+		std::string BaseDir = "data/mapGame/DebugFiles/";
         // TODO: Find a way to create folder both on Win/Mac
         //		mkdir(BaseDir.c_str());
 
 		// By default the application looks in data
-		debugBaseDir = "mapGame//DebugFiles//";
+		debugBaseDir = "mapGame/DebugFiles/";
 	}
 }
 
@@ -798,6 +792,8 @@ bool CMapGameController::GetActualBinaryLandImage()
 
 void CMapGameController::RemoveBorderBlobs(cv::Mat& image)
 {
+	if (image.empty() || image.rows < 2 || image.cols < 2)
+		return;
 	const uchar white(255);
 
 	// do top and bottom row
@@ -1745,10 +1741,10 @@ bool CMapGameController::CreateScoreTexts(bool intermediate)
 		}
 		else
 		{
-			int currentHScore;
+			int highScore = 0;
 			std::string fname;
-			scoreTrackers[actRef].getHighScore(currentHScore, fname);
-			HScoreText << RefMapName + " High-Score: " << currentHScore;
+			scoreTrackers[actRef].getHighScore(highScore, fname);
+			HScoreText << RefMapName + " High-Score: " << highScore;
 		}
 		HiScoreText = HScoreText.str();
 	}

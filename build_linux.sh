@@ -109,8 +109,13 @@ export OF_ROOT=/opt/of
 # Clean objects from previous compilations
 rm -rf obj
 
-# Ensure ofxKinect camera-only patch is applied
+# Ensure ofxKinect camera-only patch and libfreenect kernel driver auto-detach are applied
 sed -i 's/FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA/FREENECT_DEVICE_CAMERA/g' /opt/of/addons/ofxKinect/src/ofxKinect.cpp
+LIBFREENECT_USB="/opt/of/addons/ofxKinect/libs/libfreenect/src/usb_libusb10.c"
+if [ -f "$LIBFREENECT_USB" ] && grep -q "libusb_claim_interface(audioHandle, 0)" "$LIBFREENECT_USB" && ! grep -q "libusb_set_auto_detach_kernel_driver(audioHandle, 1)" "$LIBFREENECT_USB"; then
+    sed -i 's/libusb_claim_interface(audioHandle, 0)/libusb_set_auto_detach_kernel_driver(audioHandle, 1); libusb_claim_interface(audioHandle, 0)/g' "$LIBFREENECT_USB"
+    echo "Patched libfreenect usb_libusb10.c (auto_detach_kernel_driver)"
+fi
 
 echo "Compiling Magic-Sand..."
 make APPNAME=Magic-Sand -j$(nproc)
@@ -308,8 +313,8 @@ Options:
   --gpu=nvidia        Force NVIDIA PRIME render offload (__GLX_VENDOR_LIBRARY_NAME=nvidia)
   --gpu=mesa          Force Mesa GLX provider (__GLX_VENDOR_LIBRARY_NAME=mesa)
   --gpu=software      Force Mesa software rasterizer (LIBGL_ALWAYS_SOFTWARE=1)
-  --diagnostics       Print system GPU, display session, and library linkage info, then exit
-  --setup             Configure Kinect udev rules and 64 MB USB kernel buffer (alias: --setup-kinect)
+  --diagnostics       Print system GPU, display session, USB/Kinect, and library linkage info, then exit
+  --setup             Configure Kinect udev rules and 128 MB USB kernel buffer (alias: --setup-kinect)
   --uninstall         Remove Kinect udev rules and USB buffer config (alias: --uninstall-kinect)
   -h, --help          Show this help message and exit
 USAGE_EOF
@@ -375,6 +380,17 @@ if [ "$RUN_DIAGNOSTICS" = true ]; then
     if command -v glxinfo >/dev/null 2>&1; then
         echo "--- glxinfo -B ---"
         glxinfo -B 2>&1 || true
+    fi
+    echo "--- USB / Kinect Hardware & Kernel Parameters ---"
+    echo "usbfs_memory_mb: $(cat /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || echo 'unreadable')"
+    echo "gspca_kinect kernel module: $(lsmod 2>/dev/null | grep -w gspca_kinect || echo 'not loaded')"
+    echo "Kinect blacklist file (/etc/modprobe.d/kinect-blacklist.conf): $([ -f /etc/modprobe.d/kinect-blacklist.conf ] && echo 'present' || echo 'missing')"
+    echo "Kinect udev rules (/etc/udev/rules.d/51-kinect.rules): $([ -f /etc/udev/rules.d/51-kinect.rules ] && echo 'present' || echo 'missing')"
+    if command -v lsusb >/dev/null 2>&1; then
+        echo "--- lsusb (Xbox NUI / Microsoft 045e & NEC Hub 0409:005a) ---"
+        lsusb 2>/dev/null | grep -iE '045e|0409:005a|kinect|xbox|nui' || echo "No Kinect USB devices detected"
+        echo "--- lsusb -t (USB topology) ---"
+        lsusb -t 2>/dev/null || true
     fi
     echo "--- Bundled vs Host Shared Library Resolution (ldd) ---"
     LDD_OUT=$(LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$HERE/usr/bin/Magic-Sand" 2>&1 || true)
@@ -496,6 +512,7 @@ fi
 
 # Check if udev rules and adequate USB buffer memory exist on the host
 KINECT_RULES="/etc/udev/rules.d/51-kinect.rules"
+KINECT_BLACKLIST="/etc/modprobe.d/kinect-blacklist.conf"
 KINECT_PROMPT_FLAG="$DATA_CONTAINER/.kinect_prompted"
 
 # Read current USB buffer memory (unprivileged read from sysfs)
@@ -503,14 +520,19 @@ CURRENT_USB_MB=$(cat /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null 
 
 # Check if system setup is required:
 #   1. Missing Kinect udev rules
-#   2. USB buffer memory is less than 64 MB (insufficient for Kinect v1 dual streaming)
+#   2. Missing gspca_kinect blacklist config
+#   3. USB buffer memory is less than 128 MB (recommended for Kinect v1 dual streaming)
 NEEDS_SETUP=false
 if [ ! -f "$KINECT_RULES" ]; then
     echo "[Magic Sand] Kinect udev rules not detected."
     NEEDS_SETUP=true
 fi
-if [ "$CURRENT_USB_MB" -lt 64 ] 2>/dev/null; then
-    echo "[Magic Sand] Current USB buffer: ${CURRENT_USB_MB} MB (64 MB required for Kinect)."
+if [ ! -f "$KINECT_BLACKLIST" ]; then
+    echo "[Magic Sand] Kinect kernel driver blacklist ($KINECT_BLACKLIST) not detected."
+    NEEDS_SETUP=true
+fi
+if [ "$CURRENT_USB_MB" -lt 128 ] 2>/dev/null; then
+    echo "[Magic Sand] Current USB buffer: ${CURRENT_USB_MB} MB (128 MB recommended for Kinect)."
     NEEDS_SETUP=true
 fi
 
@@ -525,8 +547,8 @@ fi
 # Opportunistic runtime bump if write permissions to sysfs exist
 if [ -w /sys/module/usbcore/parameters/usbfs_memory_mb ]; then
     CURRENT_USB_MB=$(cat /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || echo "0")
-    if [ "$CURRENT_USB_MB" -lt 64 ] 2>/dev/null; then
-        echo 64 > /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || true
+    if [ "$CURRENT_USB_MB" -lt 128 ] 2>/dev/null; then
+        echo 128 > /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || true
     fi
 fi
 
@@ -545,6 +567,17 @@ mkdir -p "$DATA_ROOT/DebugFiles"
 # Master template data bundled inside AppImage
 TEMPLATE_DATA="$HERE/usr/share/magic-sand/data"
 [ ! -d "$TEMPLATE_DATA" ] && TEMPLATE_DATA="$HERE/usr/bin/data"
+
+# Force-update immutable engine assets (shaders, GUI themes, fonts) before copying mutable files
+if [ -d "$TEMPLATE_DATA" ]; then
+    for ASSET_DIR in "shaders" "shadersGL2" "shadersGL3" "ofxbraitsch"; do
+        if [ -d "$TEMPLATE_DATA/$ASSET_DIR" ]; then
+            mkdir -p "$DATA_ROOT/$ASSET_DIR"
+            cp -rf "$TEMPLATE_DATA/$ASSET_DIR/." "$DATA_ROOT/$ASSET_DIR/" 2>/dev/null || true
+        fi
+    done
+    cp -f "$TEMPLATE_DATA"/*.ttf "$DATA_ROOT/" 2>/dev/null || true
+fi
 
 # Synchronize missing master data files, preserving user changes (-n: no-clobber)
 if [ -d "$TEMPLATE_DATA" ]; then

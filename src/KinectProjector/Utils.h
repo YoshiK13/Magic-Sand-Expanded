@@ -28,13 +28,14 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #pragma once
 
 #include "ofMain.h"
+#include <algorithm>
 
 namespace ofxCSG
 {
 	//STATIC VARS
-	static float EPSILON = 1e-5;
-	static float ONE_PLUS_EPSILON = EPSILON + 1;
-	static float NEG_EPSILON = -EPSILON;
+	constexpr float EPSILON = 1e-5f;
+	constexpr float ONE_PLUS_EPSILON = EPSILON + 1.0f;
+	constexpr float NEG_EPSILON = -EPSILON;
 	
 	enum Classification
 	{
@@ -45,43 +46,43 @@ namespace ofxCSG
 		COPLANAR = 4
 	};
 
-	//STATIC METHODS
+	//INLINE METHODS
 	template<class T>
-	static T lerp(T a, T b, float k)
+	inline T lerp(T a, T b, float k)
 	{
 		return a + (b - a) * k;
 	}
 	
 	template<class T>
-	static void appendVectors( vector<T>& a, vector<T>& b )
+	inline void appendVectors( vector<T>& a, vector<T>& b )
 	{
 		//a.reserve( a.size() + b.size() );
 		a.insert( a.end(), b.begin(), b.end() );
 	}
 	
-	static ofVec3f normalFromPoints(ofVec3f p0, ofVec3f p1, ofVec3f p2)
+	inline ofVec3f normalFromPoints(ofVec3f p0, ofVec3f p1, ofVec3f p2)
 	{
 		return (p2 - p1).cross( p0 - p1).normalize();
 	}
 	
-	static float areaOfTriangle(ofVec3f p0, ofVec3f p1, ofVec3f p2)
+	inline float areaOfTriangle(ofVec3f p0, ofVec3f p1, ofVec3f p2)
 	{
 		return (p2 - p1).cross(p0 - p1).length() * .5;
 	}
 	
-	static float areaOfTriangleSquared(ofVec3f p0, ofVec3f p1, ofVec3f p2)
+	inline float areaOfTriangleSquared(ofVec3f p0, ofVec3f p1, ofVec3f p2)
 	{
 		return (p2 - p1).cross(p0 - p1).lengthSquared() * .5;
 	}
 
-	static float signedDistanceToPlane(ofVec3f point, ofVec3f planePos, ofVec3f planeNormal)
+	inline float signedDistanceToPlane(ofVec3f point, ofVec3f planePos, ofVec3f planeNormal)
 	{
 		float dist = planeNormal.dot(point - planePos);
 		return dist;
 	}
 	
 	//http://geomalgorithms.com/a04-_planes.html
-	static float distanceToPlane(ofVec3f point, ofVec3f planePos, ofVec3f planeNormal)
+	inline float distanceToPlane(ofVec3f point, ofVec3f planePos, ofVec3f planeNormal)
 	{
 		float sb, sn, sd;
 		
@@ -94,20 +95,20 @@ namespace ofxCSG
 		return point.distance(B);
 	}
 	
-	static float distanceToPlaneSigned(ofVec3f point, ofVec3f planePos, ofVec3f planeNormal)
+	inline float distanceToPlaneSigned(ofVec3f point, ofVec3f planePos, ofVec3f planeNormal)
 	{
 		//assumes planeNormal is a unit vector
 		return -( planeNormal.dot( point - planePos ) );
 		//	return -( doubleDot( planeNormal, point - planePos ) );
 	}
 	
-	static Classification classifyPointWithPlane( ofVec3f point, ofVec3f planeNormal, float w )
+	inline Classification classifyPointWithPlane( ofVec3f point, ofVec3f planeNormal, float w )
 	{
 		float t = planeNormal.dot( point ) - w;
 		return ( t < NEG_EPSILON ) ? BACK : (t > EPSILON) ? FRONT : SPANNING;
 	}
 	
-	static Classification classifyPointWithPlane( ofVec3f point, ofVec3f planePos, ofVec3f planeNormal)
+	inline Classification classifyPointWithPlane( ofVec3f point, ofVec3f planePos, ofVec3f planeNormal)
 	{
 		auto d = distanceToPlaneSigned( point, planePos, planeNormal );
 		
@@ -119,7 +120,7 @@ namespace ofxCSG
 	
 	//barycentric coords
 	//http://www.blackpawn.com/texts/pointinpoly/
-	static bool getBaryCentricCoords(ofVec3f p, ofVec3f t0, ofVec3f t1, ofVec3f t2, float &u, float &v, float& w)
+	inline bool getBaryCentricCoords(ofVec3f p, ofVec3f t0, ofVec3f t1, ofVec3f t2, float &u, float &v, float& w)
 	{
 		// Compute vectors
 		ofVec3f v0 = t2 - t0;
@@ -151,19 +152,19 @@ namespace ofxCSG
 		return true;
 	}
 	
-	static bool getBaryCentricCoords(ofVec3f p, ofVec3f t0, ofVec3f t1, ofVec3f t2, float &u, float &v)
+	inline bool getBaryCentricCoords(ofVec3f p, ofVec3f t0, ofVec3f t1, ofVec3f t2, float &u, float &v)
 	{
 		float w;
 		return getBaryCentricCoords(p, t0, t1, t2, u, v, w);
 	}
     
-    static ofVec4f getPlaneEquation(ofVec3f basePlanePos, ofVec3f basePlaneNormal){
+    inline ofVec4f getPlaneEquation(ofVec3f basePlanePos, ofVec3f basePlaneNormal){
         ofVec4f basePlaneEq = basePlaneNormal/basePlaneNormal.length(); // Normalized plane normal vector
         basePlaneEq.w=-basePlaneNormal.dot(basePlanePos);
         return basePlaneEq;
     }
 	
-	static ofVec3f closestPointOnLineSegment(ofVec3f p, ofVec3f l0, ofVec3f l1)
+	inline ofVec3f closestPointOnLineSegment(ofVec3f p, ofVec3f l0, ofVec3f l1)
 	{
 		ofVec3f diff = p - l0;
 		ofVec3f dir = l1 - l0;
@@ -177,7 +178,7 @@ namespace ofxCSG
 	
 	
 	//http://paulbourke.net/geometry/pointlineplane/lineline.c
-	static bool LineLineIntersect( ofVec3f p1,ofVec3f p2,ofVec3f p3,ofVec3f p4, ofVec3f *pa = NULL, ofVec3f *pb = NULL )
+	inline bool LineLineIntersect( ofVec3f p1,ofVec3f p2,ofVec3f p3,ofVec3f p4, ofVec3f *pa = NULL, ofVec3f *pb = NULL )
 	{
 		ofVec3f p13, p43, p21;
 		double d1343,d4321,d1321,d4343,d2121;
@@ -218,7 +219,7 @@ namespace ofxCSG
 		return true;
 	}
 	
-	static float getLineSegmentUValue(ofVec3f l0, ofVec3f l1, ofVec3f p)
+	inline float getLineSegmentUValue(ofVec3f l0, ofVec3f l1, ofVec3f p)
 	{
 		ofVec3f diff = p - l0;
 		ofVec3f dir = l1 - l0;
@@ -231,13 +232,13 @@ namespace ofxCSG
 		return diff.dot( dir ) / dir.dot( dir );
 	}
 	
-	static bool isPointInLineSegment(ofVec3f l0, ofVec3f l1, ofVec3f p)
+	inline bool isPointInLineSegment(ofVec3f l0, ofVec3f l1, ofVec3f p)
 	{
 		float u = getLineSegmentUValue( l0, l1, p );
 		return  u >= NEG_EPSILON && u <= ONE_PLUS_EPSILON;
 	}
 	
-	static bool intersectLineSegments(ofVec3f a0, ofVec3f a1, ofVec3f b0, ofVec3f b1, ofVec3f* intersection=NULL)
+	inline bool intersectLineSegments(ofVec3f a0, ofVec3f a1, ofVec3f b0, ofVec3f b1, ofVec3f* intersection=NULL)
 	{
 		ofVec3f p;
 		
@@ -252,7 +253,7 @@ namespace ofxCSG
 		return false;
 	}
 	
-	static bool splitLineSegmentWithPlane( ofVec3f l0, ofVec3f l1, ofVec3f planeNormal, float w, ofVec3f* intersection)
+	inline bool splitLineSegmentWithPlane( ofVec3f l0, ofVec3f l1, ofVec3f planeNormal, float w, ofVec3f* intersection)
 	{
 		auto c0 = classifyPointWithPlane( l0, planeNormal, w);
 		auto c1 = classifyPointWithPlane( l1, planeNormal, w);
@@ -269,7 +270,7 @@ namespace ofxCSG
 		return false;
 	}
 	
-	static int intersectLineSegmentPlane(ofVec3f p0, ofVec3f p1, ofVec3f planePos, ofVec3f planeNormal, ofVec3f* intersection = NULL)
+	inline int intersectLineSegmentPlane(ofVec3f p0, ofVec3f p1, ofVec3f planePos, ofVec3f planeNormal, ofVec3f* intersection = NULL)
 	{
 		auto d0 = distanceToPlaneSigned( p0, planePos, planeNormal );
 		auto d1 = distanceToPlaneSigned( p1, planePos, planeNormal );
@@ -300,7 +301,7 @@ namespace ofxCSG
 	}
 	
 	
-	static bool isPointInTriangle(ofVec3f p, ofVec3f a, ofVec3f b, ofVec3f c, ofVec3f normal )
+	inline bool isPointInTriangle(ofVec3f p, ofVec3f a, ofVec3f b, ofVec3f c, ofVec3f normal )
 	{
 		if( fabs( distanceToPlaneSigned( p, a, normal ) ) > EPSILON )	return false;
 		
@@ -314,13 +315,13 @@ namespace ofxCSG
 		return false;
 	}
 	
-	static bool isPointOnPlane( ofVec3f p, ofVec3f planeNormal, float w, float epsilon = EPSILON)
+	inline bool isPointOnPlane( ofVec3f p, ofVec3f planeNormal, float w, float epsilon = EPSILON)
 	{
 		float t = planeNormal.dot(p) - w;
 		return abs(t) > epsilon;
 	}
 	
-	static bool isPointInTriangle(ofVec3f p, ofVec3f a, ofVec3f b, ofVec3f c, ofVec3f normal, float epsilon )
+	inline bool isPointInTriangle(ofVec3f p, ofVec3f a, ofVec3f b, ofVec3f c, ofVec3f normal, float epsilon )
 	{
 		float u, v, w;
 		
@@ -332,7 +333,7 @@ namespace ofxCSG
 		return false;
 	}
 	
-	static bool isPointInTriangle(ofVec3f p, ofVec3f a, ofVec3f b, ofVec3f c)
+	inline bool isPointInTriangle(ofVec3f p, ofVec3f a, ofVec3f b, ofVec3f c)
 	{
 		return isPointInTriangle( p, a, b, c, normalFromPoints(a, b, c) );
 	}
@@ -341,7 +342,7 @@ namespace ofxCSG
 	//derived from Akira-Hayasaka's ofxRayTriangleIntersection
 	//	https://github.com/Akira-Hayasaka/ofxRayTriangleIntersection/blob/master/src/ofxRayTriangleIntersection.h
 	//	assume ray direction is normalized
-	static bool intersectRayTriangle(ofVec3f rayOrigin, ofVec3f rayDir, ofVec3f t0, ofVec3f t1, ofVec3f t2, ofVec3f* intersection=NULL)
+	inline bool intersectRayTriangle(ofVec3f rayOrigin, ofVec3f rayDir, ofVec3f t0, ofVec3f t1, ofVec3f t2, ofVec3f* intersection=NULL)
 	{
 		ofVec3f normal = (t2 - t1).cross( t0 - t1).normalize();
 		float vn = rayDir.dot(normal);
@@ -369,7 +370,7 @@ namespace ofxCSG
 	}
     
     // Compute plane equation from point cloud
-    static ofVec4f plane_from_points(ofVec3f* points, int n) {
+    inline ofVec4f plane_from_points(ofVec3f* points, int n) {
         if (n < 3){
             ofLogVerbose("GreatSand") << "At least three points required" << endl;
             return ofVec3f();
@@ -401,7 +402,7 @@ namespace ofxCSG
         float det_y = xx*zz - xz*xz;
         float det_z = xx*yy - xy*xy;
         
-        float det_max = max(det_x, max(det_y, det_z));
+        float det_max = std::max(det_x, std::max(det_y, det_z));
         ofLogVerbose("GreatSand") << "det_max : " << det_max << endl;
         if(det_max == 0.0){
             ofLogVerbose("GreatSand") << "The points don't span a plane" << endl;
