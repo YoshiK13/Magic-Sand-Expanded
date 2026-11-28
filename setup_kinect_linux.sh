@@ -25,7 +25,7 @@ if [ "$1" = "--uninstall" ]; then
     udevadm control --reload-rules || true
     udevadm trigger || true
   fi
-  echo "✓ Kinect v1 rules, driver blacklist, and persistence files removed successfully."
+  echo "[OK] Kinect v1 rules, driver blacklist, and persistence files removed successfully."
   exit 0
 fi
 
@@ -106,9 +106,9 @@ EOF
 if command -v udevadm > /dev/null 2>&1; then
   udevadm control --reload-rules || true
   udevadm trigger || true
-  echo "✓ udev rules installed (all PIDs, parent hub autosuspend disabled) and reloaded."
+  echo "[OK] udev rules installed (all PIDs, parent hub autosuspend disabled) and reloaded."
 else
-  echo "! udevadm not found; please restart the system to apply rules."
+  echo "[WARN] udevadm not found; please restart the system to apply rules."
 fi
 
 # 2. Prevent gspca_kinect kernel webcam driver from claiming the camera interface
@@ -121,15 +121,15 @@ EOF
 if command -v modprobe > /dev/null 2>&1; then
   modprobe -r gspca_kinect 2>/dev/null || true
 fi
-echo "✓ gspca_kinect blacklisted and unloaded (if present)."
+echo "[OK] gspca_kinect blacklisted and unloaded (if present)."
 
 # 3. Increase USB buffer memory in runtime (usbfs_memory_mb=128)
 echo "[3/4] Setting usbfs_memory_mb to 128 MB..."
 if [ -f /sys/module/usbcore/parameters/usbfs_memory_mb ]; then
   echo 128 > /sys/module/usbcore/parameters/usbfs_memory_mb
-  echo "✓ USB buffer memory temporarily set to 128 MB."
+  echo "[OK] USB buffer memory temporarily set to 128 MB."
 else
-  echo "! usbcore module parameter path not available at runtime."
+  echo "[WARN] usbcore module parameter path not available at runtime."
 fi
 
 # 4. Configure non-invasive persistence for usbfs_memory_mb=128 (multi-distro standard)
@@ -141,24 +141,24 @@ if command -v systemd-tmpfiles > /dev/null 2>&1; then
   mkdir -p /etc/tmpfiles.d
   echo "w /sys/module/usbcore/parameters/usbfs_memory_mb - - - - 128" > /etc/tmpfiles.d/kinect-usbfs.conf
   systemd-tmpfiles --create /etc/tmpfiles.d/kinect-usbfs.conf 2>/dev/null || true
-  echo "✓ systemd-tmpfiles configured (/etc/tmpfiles.d/kinect-usbfs.conf)."
+  echo "[OK] systemd-tmpfiles configured (/etc/tmpfiles.d/kinect-usbfs.conf)."
   PERSIST_OK=true
 fi
 
 if [ -d /etc/modprobe.d ]; then
   echo "options usbcore usbfs_memory_mb=128" > /etc/modprobe.d/usbcore.conf
-  echo "✓ File /etc/modprobe.d/usbcore.conf configured (applies if usbcore is a module)."
+  echo "[OK] File /etc/modprobe.d/usbcore.conf configured (applies if usbcore is a module)."
 fi
 
 if [ "$PERSIST_OK" = true ]; then
-  echo "✓ Non-invasive persistence configured via systemd-tmpfiles."
+  echo "[OK] Non-invasive persistence configured via systemd-tmpfiles."
 else
-  echo "⚠ systemd-tmpfiles not available. USB buffer may require manual reset after reboot."
+  echo "[WARN] systemd-tmpfiles not available. USB buffer may require manual reset after reboot."
 fi
 
 if command -v ldconfig > /dev/null 2>&1; then
   if ! ldconfig -p 2>/dev/null | grep -q "libusb-1.0.so.0"; then
-    echo "⚠ libusb-1.0.so.0 was not found in host library cache (install libusb-1.0-0)."
+    echo "[WARN] libusb-1.0.so.0 was not found in host library cache (install libusb-1.0-0)."
   fi
 fi
 

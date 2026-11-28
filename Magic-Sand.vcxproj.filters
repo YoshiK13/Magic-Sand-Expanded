@@ -34,12 +34,6 @@
 <ClCompile Include="src\KinectProjector\TemporalFrameFilter.cpp">
 			<Filter>src\KinectProjector</Filter>
 		</ClCompile>
-		<ClCompile Include="src\main.cpp">
-			<Filter>src</Filter>
-		</ClCompile>
-		<ClCompile Include="src\ofApp.cpp">
-			<Filter>src</Filter>
-		</ClCompile>
 		<ClCompile Include="src\SandSurfaceRenderer\ColorMap.cpp">
 			<Filter>src\SandSurfaceRenderer</Filter>
 		</ClCompile>
@@ -132,12 +126,6 @@
 		</ClCompile>
 		<ClCompile Include="..\..\..\addons\ofxKinect\libs\libfreenect\src\usb_libusb10.c">
 			<Filter>addons\ofxKinect\libs\libfreenect\src</Filter>
-		</ClCompile>
-		<ClCompile Include="..\..\..\addons\ofxKinect\libs\libfreenect\platform\windows\libusb10emu\libusb-1.0\failguard.cpp">
-			<Filter>other</Filter>
-		</ClCompile>
-		<ClCompile Include="..\..\..\addons\ofxKinect\libs\libfreenect\platform\windows\libusb10emu\libusb-1.0\libusbemu.cpp">
-			<Filter>other</Filter>
 		</ClCompile>
 		<ClCompile Include="..\..\..\addons\ofxModal\src\ofxModalWindow.cpp">
 			<Filter>addons\ofxModal\src</Filter>
@@ -442,9 +430,6 @@
 		</ClInclude>
 		<ClInclude Include="src\KinectProjector\Utils.h">
 			<Filter>src\KinectProjector</Filter>
-		</ClInclude>
-		<ClInclude Include="src\ofApp.h">
-			<Filter>src</Filter>
 		</ClInclude>
 		<ClInclude Include="src\SandSurfaceRenderer\ColorMap.h">
 			<Filter>src\SandSurfaceRenderer</Filter>

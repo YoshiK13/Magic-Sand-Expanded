@@ -19,7 +19,7 @@ KINECT_CPP="$ADDONS_DIR/ofxKinect/src/ofxKinect.cpp"
 if [ -f "$KINECT_CPP" ]; then
     sed -i.bak 's/FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA/FREENECT_DEVICE_CAMERA/g' "$KINECT_CPP"
     rm -f "${KINECT_CPP}.bak"
-    echo "  ✓ ofxKinect patched (FREENECT_DEVICE_CAMERA)"
+    echo "[OK] ofxKinect patched (FREENECT_DEVICE_CAMERA)"
 fi
 
 # 2. libfreenect (Linux): auto-detach kernel driver (gspca_kinect / snd_usb_audio) on all interface claims
@@ -49,7 +49,7 @@ for line in lines:
 if patched > 0:
     with open(path, "w", encoding="utf-8") as f:
         f.writelines(out)
-    print(f"  ✓ libfreenect usb_libusb10.c patched (auto_detach_kernel_driver on {patched} interface claim(s))")
+    print(f"[OK] libfreenect usb_libusb10.c patched (auto_detach_kernel_driver on {patched} interface claim(s))")
 PYEOF
 fi
 
@@ -58,7 +58,7 @@ TRACKER_H="$ADDONS_DIR/ofxCv/libs/ofxCv/include/ofxCv/Tracker.h"
 if [ -f "$TRACKER_H" ]; then
     sed -i.bak 's/Tracker<T>()/Tracker()/g' "$TRACKER_H"
     rm -f "${TRACKER_H}.bak"
-    echo "  ✓ ofxCv Tracker.h patched (Tracker())"
+    echo "[OK] ofxCv Tracker.h patched (Tracker())"
 fi
 
 # 4. ofxDatGui, ofxModal, ofxParagraph: C++17/C++20 std:: qualifications and headers
@@ -101,7 +101,7 @@ def patch_tree(addon_name):
             if text != orig:
                 with open(fpath, "w", encoding="utf-8") as f:
                     f.write(text)
-                print(f"  ✓ patched {os.path.relpath(fpath, addons_dir)}")
+                print(f"[OK] patched {os.path.relpath(fpath, addons_dir)}")
 
 for addon in ("ofxDatGui", "ofxModal", "ofxParagraph"):
     patch_tree(addon)

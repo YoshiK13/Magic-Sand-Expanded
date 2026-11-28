@@ -693,7 +693,7 @@ void Rabbit::applyBehaviours(bool seekMother, std::vector<Rabbit>& vehicles){
     float currDir = ofDegToRad(angle);
     ofPoint oldDir = ofVec2f(cos(currDir), sin(currDir));
     oldDir.scale(velocityIncreaseStep);
-    if (beach)
+    if (beach && beachDist > 0.0001f)
         oldDir.scale(velocityIncreaseStep/beachDist);
     
     if (setWait){

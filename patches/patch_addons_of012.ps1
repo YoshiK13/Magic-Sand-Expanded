@@ -18,7 +18,7 @@ if (Test-Path $kinectCpp) {
     $updated = $content.Replace("FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA", "FREENECT_DEVICE_CAMERA")
     if ($updated -ne $content) {
         Set-Content -Path $kinectCpp -Value $updated -NoNewline
-        Write-Host "  [ok] ofxKinect patched (FREENECT_DEVICE_CAMERA)"
+        Write-Host "[OK] ofxKinect patched (FREENECT_DEVICE_CAMERA)"
     }
 }
 
@@ -29,7 +29,7 @@ if (Test-Path $trackerH) {
     $updated = $content.Replace("Tracker<T>()", "Tracker()")
     if ($updated -ne $content) {
         Set-Content -Path $trackerH -Value $updated -NoNewline
-        Write-Host "  [ok] ofxCv Tracker.h patched (Tracker())"
+        Write-Host "[OK] ofxCv Tracker.h patched (Tracker())"
     }
 }
 
@@ -64,7 +64,7 @@ foreach ($addon in @("ofxDatGui", "ofxModal", "ofxParagraph")) {
 
         if ($text -ne $orig) {
             Set-Content -Path $_.FullName -Value $text -NoNewline
-            Write-Host "  [ok] patched $($_.FullName.Substring($AddonsDir.Length + 1))"
+            Write-Host "[OK] patched $($_.FullName.Substring($AddonsDir.Length + 1))"
         }
     }
 }

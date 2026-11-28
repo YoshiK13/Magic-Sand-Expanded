@@ -249,7 +249,7 @@ rm -f AppDir/usr/lib/librt.so* AppDir/usr/lib/librt-*.so
 rm -f AppDir/usr/lib/libm.so*
 rm -f AppDir/usr/lib/ld-linux*
 
-echo "✓ System library purge complete."
+echo "[OK] System library purge complete."
 
 # 6c. Automated post-purge audit
 FORBIDDEN_LIBS=$(find AppDir/usr/lib -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' | grep -E '^(libGL\.|libGLX|libEGL|libOpenGL|libglapi|libGLdispatch|libdrm|libgbm|libvulkan|libX11|libxcb|libXext|libXrandr|libXi\.|libXcursor|libXinerama|libXxf86vm|libXfixes|libXdamage|libXcomposite|libXrender|libXau|libXdmcp|libxshmfence|libwayland|libxkbcommon|libstdc\+\+\.|libgcc_s\.|libgomp\.|libusb|libudev|libsystemd)' || true)
@@ -258,7 +258,7 @@ if [ -n "$FORBIDDEN_LIBS" ]; then
     echo "$FORBIDDEN_LIBS"
     exit 1
 fi
-echo "✓ Post-purge AppDir library audit passed."
+echo "[OK] Post-purge AppDir library audit passed."
 
 # 7. Generate custom AppRun launcher with mutable data handling and Kinect setup
 echo "Generating AppRun launcher script..."
@@ -417,9 +417,10 @@ if [ "$RUN_DIAGNOSTICS" = true ]; then
             echo "$(basename "$usbdev") (${vid}:${pid}): power/control=$pwr autosuspend_delay_ms=$delay"
         fi
     done
-    echo "--- libusb-1.0 host availability ---"
+    echo "--- libusb-1.0 / libgomp host availability ---"
     if command -v ldconfig >/dev/null 2>&1; then
-        ldconfig -p 2>/dev/null | grep "libusb-1.0.so.0" || echo "WARNING: libusb-1.0.so.0 not found in ldconfig cache"
+        ldconfig -p 2>/dev/null | grep "libusb-1.0.so.0" || echo "[WARN] libusb-1.0.so.0 not found in ldconfig cache (install libusb-1.0-0 / libusb)"
+        ldconfig -p 2>/dev/null | grep "libgomp.so.1" || echo "[WARN] libgomp.so.1 not found in ldconfig cache (install libgomp1 / gcc-libs)"
     fi
     echo "--- Bundled vs Host Shared Library Resolution (ldd) ---"
     LDD_OUT=$(LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$HERE/usr/bin/Magic-Sand" 2>&1 || true)
@@ -428,7 +429,7 @@ if [ "$RUN_DIAGNOSTICS" = true ]; then
         echo "WARNING: Missing shared libraries detected above!"
         exit 1
     fi
-    echo "✓ All shared libraries resolved cleanly."
+    echo "[OK] All shared libraries resolved cleanly."
     exit 0
 fi
 
