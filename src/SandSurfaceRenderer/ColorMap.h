@@ -43,7 +43,7 @@ public:
     };
     
     ColorMap(void)
-    :numEntries(512){
+    :numEntries(512), min(0.0), max(0.0){
     }
     
     bool setKeys(std::vector<ofColor> colorkeys, std::vector<double> heightkeys); // Set keys
@@ -54,7 +54,7 @@ public:
     bool removeKey(int key);
     bool swapKeys(int k1, int k2);
     bool loadFile(string path);
-    void saveFile(string filename);
+    bool saveFile(string filename);
     bool createFile(string filename); //create a sample colormap file
     HeightMapKey operator[](int scalar) const; // Return a key
     int size() const;

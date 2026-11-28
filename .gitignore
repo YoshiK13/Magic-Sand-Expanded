@@ -204,6 +204,7 @@ Dockerfile.build
 build_inside_docker.sh
 AppDir/
 Magic-Sand-x86_64.AppImage
+*.AppImage
 orleans.codegen.cs
 
 # Since there are multiple workflows, uncomment next line to ignore bower_components

@@ -171,11 +171,9 @@ mkdir -p AppDir/usr/share/magic-sand/data
 # 1. Copy executable binary
 cp bin/Magic-Sand AppDir/usr/bin/
 
-# 2. Copy master data template to usr/share/magic-sand/data and usr/bin/data
+# 2. Copy master data template to usr/share/magic-sand/data
 mkdir -p AppDir/usr/share/magic-sand/data
 cp -r bin/data/. AppDir/usr/share/magic-sand/data/
-mkdir -p AppDir/usr/bin/data
-cp -r bin/data/. AppDir/usr/bin/data/
 
 # 3. Include Kinect system permissions setup script
 cp /workspace/setup_kinect_linux.sh AppDir/usr/bin/setup_kinect_linux.sh
@@ -223,7 +221,7 @@ rm -f AppDir/usr/lib/libsystemd*        # systemd IPC communication (must match 
 # NOTE: Do NOT remove libselinux.so.1 because bundled libgio-2.0 requires it,
 # and distributions like Arch Linux / EndeavourOS do not include it by default.
 
-# --- GPU drivers (NEVER bundle — each vendor provides proprietary/Mesa drivers) ---
+# --- GPU drivers (NEVER bundle - each vendor provides proprietary/Mesa drivers) ---
 rm -f AppDir/usr/lib/libGL.so*          # OpenGL dispatch (NVIDIA/Mesa)
 rm -f AppDir/usr/lib/libGLX.so*         # GLX dispatch
 rm -f AppDir/usr/lib/libGLX_*.so*       # GLX vendor-specific (nvidia, mesa)
@@ -236,7 +234,7 @@ rm -f AppDir/usr/lib/libdrm*            # Direct Rendering Manager
 rm -f AppDir/usr/lib/libgbm*            # Generic Buffer Management
 rm -f AppDir/usr/lib/libvulkan*         # Vulkan loader
 
-# --- X11 / XCB / Wayland protocol (NEVER bundle — must match host Xorg/XWayland & drivers) ---
+# --- X11 / XCB / Wayland protocol (NEVER bundle - must match host Xorg/XWayland & drivers) ---
 rm -f AppDir/usr/lib/libX11*
 rm -f AppDir/usr/lib/libxcb*
 rm -f AppDir/usr/lib/libXext*
@@ -255,7 +253,7 @@ rm -f AppDir/usr/lib/libxshmfence*
 rm -f AppDir/usr/lib/libwayland*
 rm -f AppDir/usr/lib/libxkbcommon*
 
-# --- C++ / GCC runtime (NEVER bundle — avoids GLIBCXX mismatch with host Mesa LLVM / NVIDIA) ---
+# --- C++ / GCC runtime (NEVER bundle - avoids GLIBCXX mismatch with host Mesa LLVM / NVIDIA) ---
 rm -f AppDir/usr/lib/libstdc++.so*
 rm -f AppDir/usr/lib/libgcc_s.so*
 rm -f AppDir/usr/lib/libgomp.so*
@@ -337,6 +335,8 @@ export PATH="$HERE/usr/bin:$PATH"
 # ==============================================================================
 GPU_MODE="auto"
 RUN_DIAGNOSTICS=false
+RUN_SETUP=false
+RUN_UNINSTALL=false
 APP_ARGS=()
 
 print_usage() {
@@ -364,6 +364,12 @@ for arg in "$@"; do
             ;;
         --diagnostics)
             RUN_DIAGNOSTICS=true
+            ;;
+        --setup|--setup-kinect)
+            RUN_SETUP=true
+            ;;
+        --uninstall|--uninstall-kinect)
+            RUN_UNINSTALL=true
             ;;
         -h|--help)
             print_usage
@@ -432,6 +438,17 @@ if [ "$RUN_DIAGNOSTICS" = true ]; then
         echo "--- lsusb -t (USB topology) ---"
         lsusb -t 2>/dev/null || true
     fi
+    echo "--- USB/Kinect sysfs power/control ---"
+    for usbdev in /sys/bus/usb/devices/*; do
+        [ -f "$usbdev/idVendor" ] || continue
+        vid=$(cat "$usbdev/idVendor" 2>/dev/null || true)
+        pid=$(cat "$usbdev/idProduct" 2>/dev/null || true)
+        if [ "$vid" = "045e" ] || { [ "$vid" = "0409" ] && [ "$pid" = "005a" ]; }; then
+            pwr=$(cat "$usbdev/power/control" 2>/dev/null || echo "unknown")
+            delay=$(cat "$usbdev/power/autosuspend_delay_ms" 2>/dev/null || echo "unknown")
+            echo "$(basename "$usbdev") (${vid}:${pid}): power/control=$pwr autosuspend_delay_ms=$delay"
+        fi
+    done
     echo "--- libusb-1.0 / libgomp host availability ---"
     if command -v ldconfig >/dev/null 2>&1; then
         ldconfig -p 2>/dev/null | grep "libusb-1.0.so.0" || echo "[WARN] libusb-1.0.so.0 not found in ldconfig cache (install libusb-1.0-0 / libusb)"
@@ -473,7 +490,7 @@ elif [ -d "$APPIMAGE_DIR/data" ]; then
     DATA_ROOT="$APPIMAGE_DIR/data"
 elif [ -d "$APPIMAGE_DIR/Magic-Sand-Data" ]; then
     DATA_ROOT="$APPIMAGE_DIR/Magic-Sand-Data"
-elif [ -n "$OWD" ] && [ -d "$OWD/data" ]; then
+elif [ -n "$OWD" ] && [ -d "$OWD/data" ] && [ ! -d "$OWD/../.git" ]; then
     DATA_ROOT="$OWD/data"
 elif [ -n "$OWD" ] && [ -d "$OWD/Magic-Sand-Data" ]; then
     DATA_ROOT="$OWD/Magic-Sand-Data"
@@ -533,12 +550,12 @@ setup_kinect_system() {
 }
 
 # Run setup or uninstall if explicitly requested via parameter
-if [ "$1" = "--setup" ] || [ "$1" = "--setup-kinect" ]; then
+if [ "$RUN_SETUP" = true ]; then
     setup_kinect_system
     exit $?
 fi
 
-if [ "$1" = "--uninstall" ] || [ "$1" = "--uninstall-kinect" ]; then
+if [ "$RUN_UNINSTALL" = true ]; then
     UNINSTALL_SCRIPT="$HERE/usr/bin/setup_kinect_linux.sh"
     if [ "$EUID" -eq 0 ]; then
         "$UNINSTALL_SCRIPT" --uninstall
@@ -586,6 +603,8 @@ if [ "$NEEDS_SETUP" = true ]; then
         echo "[Magic Sand] Initiating Kinect system configuration..."
         setup_kinect_system || true
         touch "$KINECT_PROMPT_FLAG" 2>/dev/null || true
+    else
+        echo "[Magic Sand] WARNING: Kinect udev/blacklist/usbfs_memory_mb (${CURRENT_USB_MB} MB) not fully configured. Run: ./Magic-Sand-x86_64.AppImage --setup-kinect"
     fi
 fi
 
@@ -612,6 +631,9 @@ mkdir -p "$DATA_ROOT/DebugFiles"
 # Master template data bundled inside AppImage
 TEMPLATE_DATA="$HERE/usr/share/magic-sand/data"
 [ ! -d "$TEMPLATE_DATA" ] && TEMPLATE_DATA="$HERE/usr/bin/data"
+
+# Ensure existing user data directory is writable before updating assets
+chmod -R u+rwX "$DATA_ROOT" 2>/dev/null || true
 
 # Force-update immutable engine assets (shaders, GUI themes, fonts) before copying mutable files
 if [ -d "$TEMPLATE_DATA" ]; then

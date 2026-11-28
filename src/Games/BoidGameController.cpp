@@ -36,6 +36,7 @@ CBoidGameController::CBoidGameController()
 	LastTimeEvent = ofGetElapsedTimef();
 	SetupGameSequence();
 	doFlippedDrawing = false;
+	vehiclesFboHasContent = false;
 }
 
 CBoidGameController::~CBoidGameController()
@@ -72,6 +73,11 @@ void CBoidGameController::setup(std::shared_ptr<KinectProjector> const& k)
 }
 
 
+
+bool CBoidGameController::hasAnyVehicles() const
+{
+	return !fish.empty() || !rabbits.empty() || !sharks.empty() || showMotherFish || showMotherRabbit;
+}
 
 void CBoidGameController::updateBOIDS()
 {
@@ -117,6 +123,7 @@ void CBoidGameController::update()
 		ofClear(255, 255, 255, 0);
 		updateBOIDS();
 		fboVehicles.end();
+		vehiclesFboHasContent = true;
 
 		fboHUD.begin();
 		ofClear(255, 255, 255, 0);
@@ -135,12 +142,21 @@ void CBoidGameController::update()
 	}
 	else if (sequence == GAME_STATE_IDLE)
 	{
-		fboVehicles.begin();
-		ofClear(255, 255, 255, 0);
-
-		updateBOIDS();
-
-		fboVehicles.end();
+		if (hasAnyVehicles())
+		{
+			fboVehicles.begin();
+			ofClear(255, 255, 255, 0);
+			updateBOIDS();
+			fboVehicles.end();
+			vehiclesFboHasContent = true;
+		}
+		else if (vehiclesFboHasContent)
+		{
+			fboVehicles.begin();
+			ofClear(255, 255, 255, 0);
+			fboVehicles.end();
+			vehiclesFboHasContent = false;
+		}
 	}
 
 	int DeltaTime = GameSequenceTimings[CurrentGameSequence];
@@ -307,7 +323,9 @@ void CBoidGameController::drawMainWindow(float x, float y, float width, float he
 
 void CBoidGameController::drawPreviewScene(float x, float y, float width, float height)
 {
-	fboVehicles.draw(x, y, width, height);
+	if (vehiclesFboHasContent && fboVehicles.isAllocated()) {
+		fboVehicles.draw(x, y, width, height);
+	}
 }
 
 void CBoidGameController::drawPreviewHUD(float x, float y, float width, float height)
@@ -323,7 +341,7 @@ void CBoidGameController::drawPreviewHUD(float x, float y, float width, float he
 
 void CBoidGameController::drawScene()
 {
-	if (fboVehicles.isAllocated()) {
+	if (vehiclesFboHasContent && fboVehicles.isAllocated()) {
 		fboVehicles.getTexture().draw(0, 0);
 	}
 }
@@ -645,7 +663,8 @@ void CBoidGameController::addNewRabbit() {
 bool CBoidGameController::addMotherFish() {
 	int minborderDist = 40;
 	ofRectangle internalBorders = kinectROI;
-	internalBorders.scaleFromCenter((kinectROI.width - minborderDist) / kinectROI.width, (kinectROI.height - minborderDist) / kinectROI.height);
+	if (kinectROI.width > minborderDist && kinectROI.height > minborderDist)
+		internalBorders.scaleFromCenter((kinectROI.width - minborderDist) / kinectROI.width, (kinectROI.height - minborderDist) / kinectROI.height);
 
 	// Try to set a location for the Fish mother outside of the water to be sure the fish cannot reach her without help
 	ofVec2f location;
@@ -666,7 +685,8 @@ bool CBoidGameController::addMotherFish() {
 bool CBoidGameController::addMotherRabbit() {
 	int minborderDist = 40;
 	ofRectangle internalBorders = kinectROI;
-	internalBorders.scaleFromCenter((kinectROI.width - minborderDist) / kinectROI.width, (kinectROI.height - minborderDist) / kinectROI.height);
+	if (kinectROI.width > minborderDist && kinectROI.height > minborderDist)
+		internalBorders.scaleFromCenter((kinectROI.width - minborderDist) / kinectROI.width, (kinectROI.height - minborderDist) / kinectROI.height);
 
 	// Set a location for the Rabbits mother inside of the water to be sure the rabbits cannot reach her without help
 	ofVec2f location;

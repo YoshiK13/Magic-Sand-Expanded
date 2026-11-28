@@ -22,6 +22,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "MapGameController.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 //#include <direct.h>
 
@@ -74,7 +76,7 @@ void CMapGameController::setup(std::shared_ptr<KinectProjector> const& k)
 
 	for (int i = 0; i < nRefMaps; i++)
 	{
-		std::string tfname = ofToDataPath(DataBaseDir + "Scores/" + referenceMapHandler.ReferenceMaps[i] + "_scores.xml");
+		std::string tfname = DataBaseDir + "Scores/" + referenceMapHandler.ReferenceMaps[i] + "_scores.xml";
 		scoreFileNames[i] = tfname;
 
 		scoreTrackers[i].LoadScoresXML(scoreFileNames[i]);
@@ -424,6 +426,11 @@ bool CMapGameController::CreateFinalResult()
 bool CMapGameController::CreateWelcomeScreen()
 {
 	int actRef = referenceMapHandler.GetActualRef();
+	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceNames.size()) ||
+	    actRef >= static_cast<int>(scoreTrackers.size()))
+	{
+		return false;
+	}
 	std::string RefMapName = referenceMapHandler.ReferenceNames[actRef];
 
 	std::string HScoreText;
@@ -484,6 +491,7 @@ bool CMapGameController::CreateWelcomeScreen()
 		if (!temp.loadImage(referenceImage))
 		{
 			ofLogVerbose("CMapGameController") << "CreateWelcomeScreen(): could not read " + referenceImage;
+			fboProjWindow.end();
 			return false;
 		}
 		double sW = temp.getWidth();
@@ -491,6 +499,7 @@ bool CMapGameController::CreateWelcomeScreen()
 		if (sW == 0 || sH == 0)
 		{
 			ofLogVerbose("CMapGameController") << "splash image invalid";
+			fboProjWindow.end();
 			return false;
 		}
 
@@ -609,6 +618,11 @@ bool CMapGameController::CreateSplashScreen()
 
 bool CMapGameController::StartGame()
 {
+	if (referenceMapHandler.ReferenceMaps.empty())
+	{
+		ofLogWarning("CMapGameController") << "StartGame(): no reference maps loaded";
+		return false;
+	}
 	if (GameSequence[CurrentGameSequence] != GAME_STATE_IDLE)
 	{
 		// Stop the game
@@ -783,6 +797,7 @@ bool CMapGameController::GetActualBinaryLandImage()
 
 	if (debugOn)
 	{
+		ofxCSG::ensureParentDirectory(BinOutName, true);
 		ofSaveImage(BinaryLandImage.getPixels(), BinOutName);
 	}
 	
@@ -830,6 +845,7 @@ bool CMapGameController::WriteGreyOpenCVMat(cv::Mat &img, const std::string &fna
 	unsigned char *input = (unsigned char*)(t.data);
 	ofxCvGrayscaleImage img2;
 	img2.setFromPixels(input, t.cols, t.rows);
+	ofxCSG::ensureParentDirectory(fname, true);
 	ofSaveImage(img2.getPixels(), fname);
 	return true;
 }
@@ -842,6 +858,7 @@ bool CMapGameController::WriteRGBOpenCVMat(cv::Mat &img, const std::string &fnam
 	unsigned char *input = (unsigned char*)(t.data);
 	ofxCvColorImage img2;
 	img2.setFromPixels(input, t.cols, t.rows);
+	ofxCSG::ensureParentDirectory(fname, true);
 	ofSaveImage(img2.getPixels(), fname);
 	return true;
 }
@@ -935,7 +952,13 @@ bool CMapGameController::ConnectedComponentAnalysis()
 		M = ofxCv::toCv(BinaryLandImage);
 	}
 
-	cv::Mat bw = M(ROI);
+	cv::Rect safeROI = ROI & cv::Rect(0, 0, M.cols, M.rows);
+	if (safeROI.width <= 0 || safeROI.height <= 0)
+	{
+		ofLogVerbose("CMapGameController") << "ConnectedComponentAnalysis(): invalid ROI";
+		return false;
+	}
+	cv::Mat bw = M(safeROI);
 
 	if (debugOn)
 	{
@@ -1347,6 +1370,9 @@ void CMapGameController::CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, c
 bool CMapGameController::MatchMap()
 {
 	int actRef = referenceMapHandler.GetActualRef();
+	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceMaps.size()) ||
+	    actRef >= static_cast<int>(referenceMapHandler.ReferenceNames.size()))
+		return false;
 	std::string RefMap = referenceMapHandler.ReferenceMaps[actRef];
 
 	std::string FoundMap = debugBaseDir + "HM_cutout_maxBlob.png";
@@ -1428,8 +1454,6 @@ bool CMapGameController::MatchMap()
 	double midY = Itrans.rows / 2;
 	//logout << "CM: " << CMx << ", " << CMy << " mid: " << midX << ", " << midY << std::endl;
 
-	cv::Mat MatchImage = cv::Mat::zeros(fMap.size(), CV_8UC3);
-
 	double DSC = 0;
 
 	double maxDSC = 0;
@@ -1438,24 +1462,39 @@ bool CMapGameController::MatchMap()
 	MinSearchAngle = -180.0;
 	MaxSearchAngle = 180.0;
 
-	// Check rotations across full 360 degrees for robust island detection in any orientation
-	for (double angle = MinSearchAngle; angle <= MaxSearchAngle; angle++)
+	const cv::Point center(Itrans.cols / 2, Itrans.rows / 2);
+	cv::Mat Irot = cv::Mat::zeros(Itrans.rows, Itrans.cols, Itrans.type());
+	cv::Mat emptyMatch;
+
+	// Coarse 5-degree sweep across 360 degrees, then 1-degree refinement around best angle
+	double bestCoarseDSC = -1.0;
+	double bestCoarseAngle = 0.0;
+	for (double angle = MinSearchAngle; angle <= MaxSearchAngle; angle += 5.0)
 	{
-		cv::Mat Irot = cv::Mat::zeros(Itrans.rows, Itrans.cols, Itrans.type());
+		cv::Mat rotMat = cv::getRotationMatrix2D(center, angle, 1.0);
+		cv::warpAffine(Itrans, Irot, rotMat, Irot.size());
+		CompareImages(fMap, Irot, CMx, CMy, emptyMatch, DSC);
 
-		cv::Point center = cv::Point(Itrans.cols / 2, Itrans.rows / 2);
-		double scale = 1.0;
-		cv::Mat rotMat = cv::getRotationMatrix2D(center, angle, scale);
-		warpAffine(Itrans, Irot, rotMat, Irot.size());
+		if (DSC > bestCoarseDSC)
+		{
+			bestCoarseDSC = DSC;
+			bestCoarseAngle = angle;
+		}
+	}
 
-		CompareImages(fMap, Irot, CMx, CMy, MatchImage, DSC);
+	maxDSC = bestCoarseDSC;
+	maxAngle = bestCoarseAngle;
+	for (double angle = bestCoarseAngle - 4.0; angle <= bestCoarseAngle + 4.0; angle += 1.0)
+	{
+		cv::Mat rotMat = cv::getRotationMatrix2D(center, angle, 1.0);
+		cv::warpAffine(Itrans, Irot, rotMat, Irot.size());
+		CompareImages(fMap, Irot, CMx, CMy, emptyMatch, DSC);
 
 		if (DSC > maxDSC)
 		{
 			maxDSC = DSC;
 			maxAngle = angle;
 		}
-		//		std::cout << "Angle " << angle << " DSC " << DSC << std::endl;
 	}
 	std::cout << "Max DSC " << maxDSC << " at angle " << maxAngle << std::endl;
 
@@ -1469,16 +1508,12 @@ bool CMapGameController::MatchMap()
 	//std::ofstream fost(ScoreOut.c_str());
 	//fost << finalScore << std::endl;
 
-	cv::Mat Irot = cv::Mat::zeros(Itrans.rows, Itrans.cols, Itrans.type());
-
-	cv::Point center = cv::Point(Itrans.cols / 2, Itrans.rows / 2);
-	double scale = 1.0;
-	cv::Mat rotMat = cv::getRotationMatrix2D(center, maxAngle, scale);
-	warpAffine(Itrans, Irot, rotMat, Irot.size());
+	cv::Mat rotMat = cv::getRotationMatrix2D(center, maxAngle, 1.0);
+	cv::warpAffine(Itrans, Irot, rotMat, Irot.size());
 
 	if (debugOn)
 	{
-		MatchImage = cv::Mat::zeros(fMap.size(), CV_8UC3);
+		cv::Mat MatchImage = cv::Mat::zeros(fMap.size(), CV_8UC3);
 		CompareImages(fMap, Irot, CMx, CMy, MatchImage, DSC);
 		WriteRGBOpenCVMat(MatchImage, BestMatchOut);
 	}
@@ -1564,6 +1599,7 @@ bool CMapGameController::MatchMap()
 
 	if (debugOn)
 	{
+		ofxCSG::ensureParentDirectory(LMsinOrgDepthOut, false);
 		std::ofstream fost2(LMsinOrgDepthOut.c_str());
 		std::ofstream fost3(LMsinRefOut.c_str());
 		for (int i = 0; i < goodIds.size(); i++)
@@ -1596,6 +1632,10 @@ bool ReadReferenceLMRaw(std::vector<cv::Point2f>& LMs, std::string& referenceLM)
 
 bool CMapGameController::EstimateBorderColor(cv::Mat& RefImage, cv::Scalar& borderColor)
 {
+	if (RefImage.empty() || RefImage.channels() < 3)
+	{
+		return false;
+	}
 	double Rsum = 0;
 	double Gsum = 0;
 	double Bsum = 0;
@@ -1629,6 +1669,11 @@ bool CMapGameController::EstimateBorderColor(cv::Mat& RefImage, cv::Scalar& bord
 		}
 	}
 
+	if (npix <= 0)
+	{
+		return false;
+	}
+
 	Rsum /= (double)npix;
 	Gsum /= (double)npix;
 	Bsum /= (double)npix;
@@ -1656,6 +1701,9 @@ std::string GetDateTimeString()
 bool CMapGameController::UpdateScores()
 {
 	int ActualMap = referenceMapHandler.GetActualRef();
+	if (ActualMap < 0 || ActualMap >= static_cast<int>(referenceMapHandler.ReferenceMaps.size()) ||
+	    ActualMap >= static_cast<int>(scoreTrackers.size()) || ActualMap >= static_cast<int>(scoreFileNames.size()))
+		return false;
 
 	bool isHighScore = false;
 	int currentHScore = 0;
@@ -1680,13 +1728,11 @@ bool CMapGameController::UpdateScores()
 
 		ofLogVerbose("AcquireScoreImage") << "writing score image ";
 
-		ofImage tempImage;
 		ofPixels tempPixels;
 		fboProjWindow.readToPixels(tempPixels);
 
-		tempImage.setFromPixels(tempPixels);
-
-		ofSaveImage(tempImage, fname);
+		ofxCSG::ensureParentDirectory(fname, true);
+		ofSaveImage(tempPixels, fname);
 
 		ofLogVerbose("AcquireScoreImage") << "wrote score image ";
 	}
@@ -1700,6 +1746,9 @@ bool CMapGameController::UpdateScores()
 bool CMapGameController::CreateScoreTexts(bool intermediate)
 {
 	int actRef = referenceMapHandler.GetActualRef();
+	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceNames.size()) ||
+	    actRef >= static_cast<int>(scoreTrackers.size()))
+		return false;
 	//std::string RefMap = referenceMapHandler.ReferenceMaps[actRef];
 	std::string RefMapName = referenceMapHandler.ReferenceNames[actRef];
 
@@ -1770,6 +1819,9 @@ bool CMapGameController::ComputeProjectorMap()
 
 
 	int actRef = referenceMapHandler.GetActualRef();
+	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceMaps.size()) ||
+	    actRef >= static_cast<int>(referenceMapHandler.ReferenceNames.size()))
+		return false;
 	std::string RefMap = referenceMapHandler.ReferenceMaps[actRef];
 	std::string RefMapName = referenceMapHandler.ReferenceNames[actRef];
 

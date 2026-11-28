@@ -46,18 +46,23 @@ bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 		
 		if (windowsNum == 0)
 		{
-			// Make main window almost full screen - but just a bit of space around to be able to grab other windows
-			settings.width = std::max(1, (int)(desktopMode->width * 4.0 / 5.0));
-			settings.height = std::max(1, (int)(desktopMode->height * 4.0 / 5.0));
+			// Make main window almost full screen - centered on monitor 0 even across multi-monitor/TwinView desktops
+			const int winW = std::max(1, (int)(desktopMode->width * 4.0 / 5.0));
+			const int winH = std::max(1, (int)(desktopMode->height * 4.0 / 5.0));
+			settings.width = winW;
+			settings.height = winH;
+			settings.setPosition(ofVec2f(
+				xM + (desktopMode->width - winW) / 2,
+				yM + (desktopMode->height - winH) / 2
+			));
 		}
 		else
 		{
 			// Projector window full screen
 			settings.width = std::max(1, desktopMode->width);
 			settings.height = std::max(1, desktopMode->height);
+			settings.setPosition(ofVec2f(xM, yM));
 		}
-
-		settings.setPosition(ofVec2f(xM, yM));
 
 		return true;
 	}
@@ -74,6 +79,9 @@ bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
 int main() {
 	const char* envDataPath = getenv("OF_DATA_PATH");
 	if (envDataPath && envDataPath[0] != '\0') {
+		if (!ofDirectory::doesDirectoryExist(envDataPath, false)) {
+			ofDirectory::createDirectory(envDataPath, false, true);
+		}
 		if (ofDirectory::doesDirectoryExist(envDataPath, false)) {
 			string p = ofFilePath::addTrailingSlash(envDataPath);
 			ofSetDataPathRoot(p);
@@ -106,7 +114,7 @@ int main() {
 	                         << " | ProgrammableRenderer: " << (ofIsGLProgrammableRenderer() ? "yes" : "no");
     
 	setWindowDimensions(settings, 0);
-	mainWindow->setWindowPosition(ofGetScreenWidth() / 2 - settings.width / 2, ofGetScreenHeight() / 2 - settings.height / 2);
+	mainWindow->setWindowPosition(settings.getPosition().x, settings.getPosition().y);
     mainWindow->setWindowShape(settings.width, settings.height);
     
 	setWindowDimensions(settings, 1);

@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 ***********************************************************************/
 
 #include "KinectProjectorCalibration.h"
+#include "Utils.h"
 
 ofxKinectProjectorToolkit::ofxKinectProjectorToolkit(ofVec2f sprojRes, ofVec2f skinectRes) {
 	projRes = sprojRes;
@@ -34,7 +35,11 @@ ofxKinectProjectorToolkit::ofxKinectProjectorToolkit(ofVec2f sprojRes, ofVec2f s
 
 void ofxKinectProjectorToolkit::calibrate(vector<ofVec3f> pairsKinect,
                                           vector<ofVec2f> pairsProjector) {
-    int nPairs = pairsKinect.size();
+    int nPairs = static_cast<int>(pairsKinect.size());
+    if (nPairs < 6 || pairsKinect.size() != pairsProjector.size()) {
+        ofLogError("ofxKinectProjectorToolkit") << "Insufficient or mismatched calibration point pairs: " << nPairs;
+        return;
+    }
     A.set_size(nPairs*2, 11);
     y.set_size(nPairs*2, 1);
     
@@ -85,6 +90,9 @@ ofVec2f ofxKinectProjectorToolkit::getProjectedPoint(ofVec3f worldPoint) {
     ofVec4f pts = ofVec4f(worldPoint);
     pts.w = 1;
     ofVec4f rst = projMatrice*(pts);
+    if (std::abs(rst.z) < 1e-6f) {
+        return ofVec2f(0.0f, 0.0f);
+    }
     ofVec2f projectedPoint(rst.x/rst.z, rst.y/rst.z);
     return projectedPoint;
 }
@@ -114,12 +122,13 @@ bool ofxKinectProjectorToolkit::loadCalibration(string path){
     projMatrice = ofMatrix4x4(x(0,0), x(1,0), x(2,0), x(3,0),
                               x(4,0), x(5,0), x(6,0), x(7,0),
                               x(8,0), x(9,0), x(10,0), 1,
-                              0, 0, 0, 0);
+                              0, 0, 0, 1);
     calibrated = true;
     return true;
 }
 
 bool ofxKinectProjectorToolkit::saveCalibration(string path){
+    ofxCSG::ensureParentDirectory(path, true);
     ofXml xml;
 	xml.addChild("CALIBRATION");
 	xml.setTo("//CALIBRATION");
@@ -136,7 +145,11 @@ bool ofxKinectProjectorToolkit::saveCalibration(string path){
         xml.addXml(coeff);
     }
     xml.setToParent();
-    return xml.save(path);
+    bool ok = xml.save(path);
+    if (!ok) {
+        ofLogError("ofxKinectProjectorToolkit") << "Failed to save calibration to " << ofToDataPath(path, true);
+    }
+    return ok;
 }
 
 

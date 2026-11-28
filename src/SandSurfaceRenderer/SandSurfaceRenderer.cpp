@@ -409,6 +409,9 @@ void SandSurfaceRenderer::updateColorListColor(int i, int j){
 
 void SandSurfaceRenderer::populateColorList(){
     colorList->clear();
+    if (heightMap.size() < 2) {
+        return;
+    }
     for (int i = 0 ; i < heightMap.size() ; i++){
         int j = heightMap.size()-1-i;
         colorList->add("color");
@@ -443,7 +446,7 @@ void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
         heightMap.addKey(heightMap[j].color, newheight);
         onScrollViewEvent(ofxDatGuiScrollViewEvent(colorList, colorList->get(selectedColor+1), selectedColor+1));
     } else if (e.target->is("Remove color")){
-        if (heightMap.size() > 1){
+        if (heightMap.size() > 2){
             int j = heightMap.size()-1-selectedColor;
             heightMap.removeKey(j);
             colorList->remove(selectedColor);
@@ -502,7 +505,7 @@ void SandSurfaceRenderer::onColorPickerEvent(ofxDatGuiColorPickerEvent e){
 
 void SandSurfaceRenderer::onSliderEvent(ofxDatGuiSliderEvent e){
     if (e.target->is("Contour lines distance")) {
-        contourLineDistance = e.value;
+        contourLineDistance = std::max(0.5f, static_cast<float>(e.value));
         contourLineFactor = contourLineFboScale/contourLineDistance;        
         surfaceDirty = true;
     } else if (e.target->is("Height")) {
@@ -551,13 +554,25 @@ void SandSurfaceRenderer::onSaveModalEvent(ofxModalEvent e){
         ofLogVerbose("SandSurfaceRenderer") << "save cancel button pressed: Aborting" ;
     }   else if (e.type == ofxModalEvent::CONFIRM){
         string filen = saveModal->getTextInput();
-        std::size_t found = filen.find(".xml");
-        if (found == std::string::npos)
+        const std::size_t first = filen.find_first_not_of(" \t\r\n");
+        if (first == std::string::npos) {
+            ofLogWarning("SandSurfaceRenderer") << "onSaveModalEvent(): empty colormap filename ignored";
+            return;
+        }
+        const std::size_t last = filen.find_last_not_of(" \t\r\n");
+        filen = filen.substr(first, last - first + 1);
+        if (filen.size() < 4 || filen.substr(filen.size() - 4) != ".xml") {
             filen += ".xml";
-        heightMap.saveFile(colorMapPath+filen);
-        colorMapFilesList.push_back(filen);
-        gui2->getDropdown("Load Color Map")->setOptions(colorMapFilesList);
-        ofLogVerbose("SandSurfaceRenderer") << "save confirm button pressed, filename: " << filen;
+        }
+        if (heightMap.saveFile(colorMapPath + filen)) {
+            if (std::find(colorMapFilesList.begin(), colorMapFilesList.end(), filen) == colorMapFilesList.end()) {
+                colorMapFilesList.push_back(filen);
+                gui2->getDropdown("Load Color Map")->setOptions(colorMapFilesList);
+            }
+            ofLogVerbose("SandSurfaceRenderer") << "save confirm button pressed, filename: " << filen;
+        } else {
+            ofLogError("SandSurfaceRenderer") << "Failed to save colormap file: " << colorMapPath + filen;
+        }
     }
 }
 
@@ -574,12 +589,16 @@ bool SandSurfaceRenderer::loadSettings(){
     colorMapFile = xml.getValue<string>("colorMapFile");
     drawContourLines = xml.getValue<bool>("drawContourLines");
     contourLineDistance = xml.getValue<float>("contourLineDistance");
+    if (contourLineDistance < 0.5f) {
+        contourLineDistance = 10.0f;
+    }
     
     return true;
 }
 
 bool SandSurfaceRenderer::saveSettings(){
     string settingsFile = "settings/sandSurfaceRendererSettings.xml";
+    ensureParentDirectory(settingsFile, true);
 
     ofXml xml;
     xml.addChild("SURFACERENDERERSETTINGS");
@@ -588,7 +607,11 @@ bool SandSurfaceRenderer::saveSettings(){
     xml.addValue("drawContourLines", drawContourLines);
     xml.addValue("contourLineDistance", contourLineDistance);
     xml.setToParent();
-    return xml.save(settingsFile);
+    bool ok = xml.save(settingsFile);
+    if (!ok) {
+        ofLogError("SandSurfaceRenderer") << "Failed to save settings to " << ofToDataPath(settingsFile, true);
+    }
+    return ok;
 }
 
 

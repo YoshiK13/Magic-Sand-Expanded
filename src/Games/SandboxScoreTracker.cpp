@@ -106,6 +106,11 @@ std::string CSandboxScoreTracker::getScoreImage(int idx)
 
 bool CSandboxScoreTracker::SaveScoresXML(std::string &fname)
 {
+	std::string dir = ofFilePath::getEnclosingDirectory(ofToDataPath(fname, true), false);
+	if (!dir.empty() && !ofDirectory::doesDirectoryExist(dir, false))
+	{
+		ofDirectory::createDirectory(dir, false, true);
+	}
 	ofXml XMLOut;
 	XMLOut.addChild("scores");
 	XMLOut.setTo("scores");
@@ -120,7 +125,12 @@ bool CSandboxScoreTracker::SaveScoresXML(std::string &fname)
 		XMLOut.addValue("date", scoreDates[i]);
 		XMLOut.setToParent();
 	}
-	return XMLOut.save(fname);
+	bool ok = XMLOut.save(fname);
+	if (!ok)
+	{
+		ofLogError("CSandboxScoreTracker") << "Failed to save scores XML to " << ofToDataPath(fname, true);
+	}
+	return ok;
 }
 
 bool CSandboxScoreTracker::LoadScoresXML(std::string &fname)

@@ -247,7 +247,10 @@ void ofApp::mouseExited(int x, int y) {
 }
 
 void ofApp::windowResized(int w, int h) {
-
+	if (kinectProjector) {
+		ofVec2f kinectRes = kinectProjector->getKinectRes();
+		mainWindowROI = ofRectangle((w - kinectRes.x) / 2.0f, (h - kinectRes.y) / 2.0f, kinectRes.x, kinectRes.y);
+	}
 }
 
 void ofApp::gotMessage(ofMessage msg) {
