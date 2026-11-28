@@ -54,6 +54,7 @@ std::string CSandboxScoreTracker::GetDateTimeString()
 
 bool CSandboxScoreTracker::AddScore(int score, std::string &scoreImage)
 {
+	wasHiScore = false;
 	scores.push_back(score);
 	scoreImages.push_back(scoreImage);
 	std::string scDate = GetDateTimeString();
