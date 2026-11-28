@@ -41,6 +41,7 @@ basePlaneComputed(false),
 basePlaneUpdated(false),
 imageStabilized(false),
 waitingForFlattenSand(false),
+waitingForHighPlaneConfirm(false),
 drawKinectView(false),
 drawKinectColorView(true),
 calibrationState(CALIBRATION_STATE_FULL_AUTO_CALIBRATION),
@@ -401,7 +402,7 @@ void KinectProjector::update()
         imageStabilized = kinectgrabber.isImageStabilized();
         
         // Are we calibrating ?
-        if (applicationState == APPLICATION_STATE_CALIBRATING && !waitingForFlattenSand) 
+        if (applicationState == APPLICATION_STATE_CALIBRATING && !waitingForFlattenSand && !waitingForHighPlaneConfirm) 
 		{
             updateCalibration();
         } 
@@ -895,7 +896,9 @@ void KinectProjector::updateProjKinectAutoCalibration()
 	{
         kinectgrabber.performInThread([](KinectGrabber & kg) {
             kg.setMaxOffset(0);
+            kg.resetBuffers();
         });
+		imageStabilized = false;
 		calibrationText = "Stabilizing acquisition";
         autoCalibState = AUTOCALIB_STATE_INIT_POINT;
 		updateStatusGUI();
@@ -1228,8 +1231,9 @@ void KinectProjector::CalibrateNextPoint()
 		else
 		{ // We ask for higher points
 			calibModal->hide();
-			confirmModal->show();
+			waitingForHighPlaneConfirm = true;
 			confirmModal->setMessage("Please cover the sandbox with a board and press ok.");
+			confirmModal->show();
 		}
 	}
 }
@@ -1744,6 +1748,9 @@ void KinectProjector::startFullCalibration()
 		return;
 	}
 
+	pairsKinect.clear();
+	pairsProjector.clear();
+	waitingForHighPlaneConfirm = false;
 	applicationState = APPLICATION_STATE_CALIBRATING;
     calibrationState = CALIBRATION_STATE_FULL_AUTO_CALIBRATION;
     fullCalibState = FULL_CALIBRATION_STATE_ROI_DETERMINATION;
@@ -1756,6 +1763,7 @@ void KinectProjector::startFullCalibration()
 }
 
 void KinectProjector::startAutomaticROIDetection(){
+	waitingForHighPlaneConfirm = false;
 	applicationState = APPLICATION_STATE_CALIBRATING;
     calibrationState = CALIBRATION_STATE_ROI_AUTO_DETERMINATION;
     ROICalibState = ROI_CALIBRATION_STATE_INIT;
@@ -1775,6 +1783,8 @@ void KinectProjector::startAutomaticKinectProjectorCalibration(){
 	}
 	if (applicationState == APPLICATION_STATE_CALIBRATING)
 	{
+		waitingForFlattenSand = false;
+		waitingForHighPlaneConfirm = false;
 		applicationState = APPLICATION_STATE_SETUP;
 		calibrationText = "Terminated before completion";
 		updateStatusGUI();
@@ -1788,9 +1798,12 @@ void KinectProjector::startAutomaticKinectProjectorCalibration(){
 
 	calibrationText = "Starting projector/kinect calibration";
 
+	pairsKinect.clear();
+	pairsProjector.clear();
+	waitingForHighPlaneConfirm = false;
 	applicationState = APPLICATION_STATE_CALIBRATING;
     calibrationState = CALIBRATION_STATE_PROJ_KINECT_AUTO_CALIBRATION;
-    autoCalibState = AUTOCALIB_STATE_INIT_POINT;
+    autoCalibState = AUTOCALIB_STATE_INIT_FIRST_PLANE;
     confirmModal->setTitle("Calibrate projector");
     calibModal->setTitle("Calibrate projector");
     askToFlattenSand();
@@ -1997,6 +2010,8 @@ void KinectProjector::onConfirmModalEvent(ofxModalEvent e)
     }   
 	else if (e.type == ofxModalEvent::CANCEL)
 	{
+		waitingForFlattenSand = false;
+		waitingForHighPlaneConfirm = false;
 		applicationState = APPLICATION_STATE_SETUP;
         ofLogVerbose("KinectProjector") << "Modal cancel button pressed: Aborting" ;
 		updateStatusGUI();
@@ -2009,12 +2024,16 @@ void KinectProjector::onConfirmModalEvent(ofxModalEvent e)
 			{
                 waitingForFlattenSand = false;
             }  
-			else if ((calibrationState == CALIBRATION_STATE_PROJ_KINECT_AUTO_CALIBRATION || (calibrationState == CALIBRATION_STATE_FULL_AUTO_CALIBRATION && fullCalibState == FULL_CALIBRATION_STATE_AUTOCALIB))
-                        && autoCalibState == AUTOCALIB_STATE_NEXT_POINT)
+			else if (waitingForHighPlaneConfirm &&
+			         (calibrationState == CALIBRATION_STATE_PROJ_KINECT_AUTO_CALIBRATION || (calibrationState == CALIBRATION_STATE_FULL_AUTO_CALIBRATION && fullCalibState == FULL_CALIBRATION_STATE_AUTOCALIB)) &&
+			         autoCalibState == AUTOCALIB_STATE_NEXT_POINT)
 			{
+                waitingForHighPlaneConfirm = false;
                 if (!upframe)
 				{
                     upframe = true;
+                    trials = 0;
+                    TemporalFrameCounter = 0;
                 }
             }
         }
@@ -2034,6 +2053,8 @@ void KinectProjector::onCalibModalEvent(ofxModalEvent e)
 	}
 	else if (e.type == ofxModalEvent::CONFIRM)
 	{
+		waitingForFlattenSand = false;
+		waitingForHighPlaneConfirm = false;
 		applicationState = APPLICATION_STATE_SETUP;
         ofLogVerbose("KinectProjector") << "Modal cancel button pressed: Aborting" ;
 		updateStatusGUI();
@@ -2073,17 +2094,30 @@ bool KinectProjector::loadSettings(){
     auto root = xml.getChild("KINECTSETTINGS");
     if (!root)
         return false;
-    kinectROI = ofFromString<ofRectangle>(root.getChild("kinectROI").getValue());
-    basePlaneNormalBack = ofFromString<ofVec3f>(root.getChild("basePlaneNormalBack").getValue());
+    auto roiNode = root.getChild("kinectROI");
+    auto normalNode = root.getChild("basePlaneNormalBack");
+    auto offsetNode = root.getChild("basePlaneOffsetBack");
+    auto eqNode = root.getChild("basePlaneEq");
+    auto maxOffNode = root.getChild("maxOffsetBack");
+    auto spatialNode = root.getChild("spatialFiltering");
+    auto followNode = root.getChild("followBigChanges");
+    auto avgNode = root.getChild("numAveragingSlots");
+    if (!roiNode || !normalNode || !offsetNode || !eqNode ||
+        !maxOffNode || !spatialNode || !followNode || !avgNode) {
+        ofLogError("KinectProjector") << "loadSettings(): Missing required XML element in " << settingsFile;
+        return false;
+    }
+    kinectROI = ofFromString<ofRectangle>(roiNode.getValue());
+    basePlaneNormalBack = ofFromString<ofVec3f>(normalNode.getValue());
     basePlaneNormal = basePlaneNormalBack;
-    basePlaneOffsetBack = ofFromString<ofVec3f>(root.getChild("basePlaneOffsetBack").getValue());
+    basePlaneOffsetBack = ofFromString<ofVec3f>(offsetNode.getValue());
     basePlaneOffset = basePlaneOffsetBack;
-    basePlaneEq = ofFromString<ofVec4f>(root.getChild("basePlaneEq").getValue());
-    maxOffsetBack = root.getChild("maxOffsetBack").getFloatValue();
+    basePlaneEq = ofFromString<ofVec4f>(eqNode.getValue());
+    maxOffsetBack = maxOffNode.getFloatValue();
     maxOffset = maxOffsetBack;
-    spatialFiltering = root.getChild("spatialFiltering").getBoolValue();
-    followBigChanges = root.getChild("followBigChanges").getBoolValue();
-    numAveragingSlots = std::max(1, root.getChild("numAveragingSlots").getIntValue());
+    spatialFiltering = spatialNode.getBoolValue();
+    followBigChanges = followNode.getBoolValue();
+    numAveragingSlots = std::max(1, avgNode.getIntValue());
 	auto inpNode = root.getChild("OutlierInpainting");
 	doInpainting = inpNode ? inpNode.getBoolValue() : false;
 	auto ffNode = root.getChild("FullFrameFiltering");
@@ -2195,22 +2229,22 @@ void KinectProjector::CheckAndNormalizeKinectROI()
 	if (kinectROI.width < 1)
 	{
 		fixed = true;
-		kinectROI.width = maxResX - 1 - kinectROI.x;
+		kinectROI.width = maxResX - kinectROI.x;
 	}
 	if (kinectROI.height < 1)
 	{
 		fixed = true;
-		kinectROI.height = maxResY - 1 - kinectROI.y;
+		kinectROI.height = maxResY - kinectROI.y;
 	}
-	if (kinectROI.x + kinectROI.width >= maxResX)
+	if (kinectROI.x + kinectROI.width > maxResX)
 	{
 		fixed = true;
-		kinectROI.width = std::max(1.0f, maxResX - 1 - kinectROI.x);
+		kinectROI.width = std::max(1.0f, maxResX - kinectROI.x);
 	}
-	if (kinectROI.y + kinectROI.height >= maxResY)
+	if (kinectROI.y + kinectROI.height > maxResY)
 	{
 		fixed = true;
-		kinectROI.height = std::max(1.0f, maxResY - 1 - kinectROI.y);
+		kinectROI.height = std::max(1.0f, maxResY - kinectROI.y);
 	}
 	
 	if (fixed)

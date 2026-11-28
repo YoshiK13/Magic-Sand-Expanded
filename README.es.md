@@ -74,8 +74,8 @@ Funciona en una computadora conectada a un proyector convencional y un sensor Ki
 
 #### Compilación desde Código Fuente:
 1. Instala **openFrameworks 0.12.1** para Visual Studio y clona los addons requeridos (`ofxCv`, `ofxParagraph`, `ofxDatGui`, `ofxModal`) en `OF_ROOT/addons/`.
-2. Ejecuta el script de parches PowerShell (`patches/patch_addons_of012.ps1`) para aplicar las correcciones de C++17 / OpenCV 4 / Kinect K4W en `OF_ROOT/addons/`.
-3. Abre la solución [Magic-Sand.sln](Magic-Sand.sln) con **Visual Studio 2022** (plataforma **x64**, toolset `v143`, C++17; `Win32` no está soportado en openFrameworks 0.12.1) o regenera los archivos con Project Generator de openFrameworks.
+2. Ejecuta el script de parches PowerShell (`patches/patch_addons_of012.ps1`) para aplicar las correcciones de C++17/C++20, OpenCV 4 y Kinect K4W en `OF_ROOT/addons/`.
+3. Regenera los archivos de solución y proyecto con el **Project Generator de openFrameworks 0.12.1** (necesario para enlazar los binarios de OpenCV 4 como `opencv_world4*.lib`), o abre [Magic-Sand.sln](Magic-Sand.sln) con **Visual Studio 2022** (plataforma **x64**, toolset `v143`, C++17; `Win32` no está soportado en openFrameworks 0.12.1) tras verificar los enlaces a OpenCV 4.
 
 *Nota sobre Persistencia de Datos:* Si Magic Sand se instala en una ruta de solo lectura (como `Archivos de Programa` / `Program Files`), los archivos de calibración y ajustes mutables se redirigen automáticamente a `%APPDATA%\Magic-Sand\data\`.
 
@@ -91,7 +91,7 @@ Funciona en una computadora conectada a un proyector convencional y un sensor Ki
 *Nota sobre Persistencia de Datos:* Si el directorio `data/` dentro del paquete `.app` es de solo lectura (por ejemplo en `/Applications` o bajo App Translocation), los ajustes y calibraciones mutables se almacenan automáticamente en `~/Library/Application Support/Magic-Sand/data/`.
 
 #### Compilación desde Código Fuente:
-- Ejecuta `patches/patch_addons_of012.sh <OF_ROOT>/addons` y abre [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) (configurado para C++17 y `MACOSX_DEPLOYMENT_TARGET >= 10.15`) en Xcode, o regenera el proyecto con Project Generator de **openFrameworks 0.12.1** para compilaciones Apple Silicon / Universales.
+- Ejecuta `patches/patch_addons_of012.sh <OF_ROOT>/addons` y regenera [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) con el **Project Generator de openFrameworks 0.12.1** (necesario para actualizar las rutas heredadas de OpenCV 2.4 / `libusb` a OpenCV 4 y objetivos macOS `10.15+` / Apple Silicon / Universal con C++17).
 - Autoriza los permisos de cámara cuando se soliciten en **Ajustes del Sistema > Privacidad y Seguridad > Cámara** (`NSCameraUsageDescription` incluido en `openFrameworks-Info.plist`).
 
 ---
@@ -157,10 +157,10 @@ Por defecto, la aplicación inicia en modo **configuración** (`setup`):
 Para establecer la correspondencia geométrica entre el sensor de profundidad 3D y la ventana 2D del proyector:
 
 1. **Alisa la arena** de la caja de la forma más uniforme y plana posible.
-2. Comprueba que ves la imagen de profundidad o color de la Kinect en la ventana principal (haz clic en **advanced | Display Kinect Depth View**).
-3. Presiona **Calibration | Manually Draw Sand Region**.
+2. Comprueba que ves la imagen de profundidad o color de la Kinect en la ventana principal (activa **Advanced | Display kinect depth view** o **Advanced | Display kinect color view**).
+3. Presiona **Calibration | Manually define sand region**.
 4. Delimita la región de la arena dibujando un rectángulo con el ratón sobre la vista de la Kinect en la ventana del operador.
-5. Presiona **Automatically Calibrate Kinect & Projector**: se proyectará secuencialmente una serie de tableros de ajedrez sobre la arena.
+5. Presiona **Calibration | Automatically calibrate kinect & projector**: se proyectará secuencialmente una serie de tableros de ajedrez sobre la arena.
 6. Cuando aparezca el aviso en pantalla, **cubre la caja de arena con un cartón o tabla plana de color claro** a una altura uniforme sobre la arena.
 7. Haz clic en **OK**: se proyectará otra serie de tableros de ajedrez sobre la tabla para calibrar el plano de elevación.
 
@@ -174,7 +174,7 @@ Si la calibración concluye con éxito, el panel de estado se actualizará indic
 - **Usar una cubierta perfectamente plana y mate:** Para la segunda fase de calibración, asegúrate de que el cartón o tabla sea totalmente plano y rígido (si se curva, el plano de altura quedará falseado). Además, utiliza una superficie con acabado **mate** (no brillante), ya que los materiales reflectantes causan rebotes que ciegan el sensor de profundidad infrarrojo de la Kinect.
 
 #### Modo de Depuración de Calibración:
-Si la calibración falla, activa la casilla **advanced | Dump Debug** y repite el proceso. Se guardarán imágenes de diagnóstico en la carpeta `data/DebugFiles/` para identificar puntos no detectados.
+Si la calibración falla, activa la casilla **Advanced | Dump Debug** y repite el proceso. Se guardarán imágenes de diagnóstico en `data/DebugFiles/` (que en Linux AppImage corresponde a `~/Magic-Sand/data/DebugFiles/` o a la carpeta portable `./data/DebugFiles/`, y a la ruta mutable de usuario en instalaciones de solo lectura en Windows/macOS).
 
 ---
 
@@ -185,7 +185,7 @@ En instalaciones físicas permanentes, ferias de ciencias o museos, por cuestion
 Si se utiliza ese montaje sin invertir, los textos proyectados, los marcadores numéricos y los animales aparecerán al revés, y los peces y conejos parecerán desplazarse hacia atrás.
 
 ### Cómo Activar el Modo Invertido:
-- **Desde la interfaz gráfica:** En el panel lateral izquierdo, despliega la carpeta **`advanced`** y activa la casilla **`Inverted`**.
+- **Desde la interfaz gráfica:** En el panel lateral izquierdo, despliega la carpeta **`Advanced`** y activa la casilla **`Inverted`**.
 - **Desde el archivo de configuración:** En `settings/kinectProjectorSettings.xml`, establece:
   ```xml
   <Inverted>1</Inverted>
@@ -205,17 +205,17 @@ Todas las funciones de juego, herramientas de diagnóstico y capturas pueden acc
 | Tecla | Modo / Contexto | Función y Descripción |
 | :---: | :--- | :--- |
 | <kbd>Espacio</kbd> | Modo `SETUP` | **Iniciar Aplicación:** Sale del modo de configuración y proyecta la topografía activa con curvas de nivel sobre la arena. |
-| <kbd>Espacio</kbd> | Modo `RUNNING` | **Modela una Isla:** Inicia el juego (si está inactivo), o avanza de fase / valida el contorno actual durante la partida. |
-| <kbd>f</kbd> o <kbd>r</kbd> | Modo `RUNNING` | **The Sandimals / Terminar:** Inicia el juego para 2 jugadores en nivel estándar, o finaliza la partida activa de modelado de islas. |
-| <kbd>1</kbd> | Modo `RUNNING` | Inicia *The Sandimals* en dificultad **Principiante Absoluto** (Nivel 0). |
-| <kbd>2</kbd> | Modo `RUNNING` | Inicia *The Sandimals* en dificultad **Novato** (Nivel 1). |
-| <kbd>3</kbd> | Modo `RUNNING` | Inicia *The Sandimals* en dificultad **Estándar** (Nivel 2). |
-| <kbd>4</kbd> | Modo `RUNNING` | Inicia *The Sandimals* en dificultad **Experto** (Nivel 3). |
-| <kbd>m</kbd> | Modo `RUNNING` | Inicia el juego cooperativo **Los animales y sus madres**. |
+| <kbd>Espacio</kbd> | Modo `RUNNING` | **Modela una Isla:** Inicia el juego (si está inactivo), o avanza de fase / valida el contorno actual durante la partida (si *The Sandimals* está inactivo). |
+| <kbd>f</kbd> o <kbd>r</kbd> | Modo `RUNNING` | **The Sandimals / Terminar:** Inicia o detiene *The Sandimals* (Estándar, Nivel 2), o finaliza la partida activa de *Modela una Isla*. |
+| <kbd>1</kbd> | Modo `RUNNING` | Inicia (o detiene, si está activo) *The Sandimals* en dificultad **Principiante Absoluto** (Nivel 0) cuando *Modela una Isla* está inactivo. |
+| <kbd>2</kbd> | Modo `RUNNING` | Inicia (o detiene, si está activo) *The Sandimals* en dificultad **Novato** (Nivel 1) cuando *Modela una Isla* está inactivo. |
+| <kbd>3</kbd> | Modo `RUNNING` | Inicia (o detiene, si está activo) *The Sandimals* en dificultad **Estándar** (Nivel 2) cuando *Modela una Isla* está inactivo. |
+| <kbd>4</kbd> | Modo `RUNNING` | Inicia (o detiene, si está activo) *The Sandimals* en dificultad **Experto** (Nivel 3) cuando *Modela una Isla* está inactivo. |
+| <kbd>m</kbd> | Modo `RUNNING` | Inicia el juego cooperativo **Los animales y sus madres** (cuando *Modela una Isla* está inactivo). |
 | <kbd>c</kbd> | Cualquier Modo | **Captura RGB:** Captura y guarda en disco una fotografía de la cámara a color de la Kinect. |
 | <kbd>d</kbd> | Cualquier Modo | **Captura de Profundidad:** Captura y guarda en disco la imagen filtrada del mapa de profundidad. |
-| <kbd>t</kbd> | Modo `RUNNING` | **Test en Tiempo Real:** Ejecuta pruebas de matching de contornos y puntos de referencia en vivo (`RealTimeTestMe`). |
-| <kbd>w</kbd> | Modo `RUNNING` | **Test de Depuración:** Ejecuta rutinas de prueba y depuración para el juego de mapas (`DebugTestMe`). |
+| <kbd>t</kbd> | Cualquier Modo | **Test en Tiempo Real:** Ejecuta pruebas de matching de contornos y puntos de referencia en vivo (`RealTimeTestMe`). |
+| <kbd>w</kbd> | Cualquier Modo | **Test de Depuración:** Ejecuta rutinas de prueba y depuración para el juego de mapas (`DebugTestMe`). |
 
 ---
 
@@ -422,7 +422,7 @@ Este proyecto se distribuye bajo la licencia **GNU General Public License v2.0 (
 - **Calibración Cámara-Proyector:** Basada en [ofxKinectProjectorToolkit](https://github.com/genekogan/ofxKinectProjectorToolkit) por **Gene Kogan**.
 - **Port a openFrameworks y Soporte Multiplataforma:** Desarrollado, diseñado y mantenido por **Thomas Wolf** ([thomwolf.io](https://thomwolf.io)).
 - **Juegos Educativos y Algoritmos:** *Shape an Island*, *The Sandimals* y los motores de dificultad por niveles desarrollados por **Rasmus R. Paulsen** ([DTU Compute](http://people.compute.dtu.dk/rapa)).
-- **Compatibilidad Linux Moderna y AppImage:** Reglas udev modernas, ampliación de búfer USB persistente, compatibilidad con Kinect for Windows v1 (Modelo 1473), persistencia de datos mutables y shims para entornos Wayland.
+- **Compatibilidad Linux Moderna y AppImage:** Reglas udev modernas, ampliación de búfer USB persistente, compatibilidad con Kinect for Windows v1 (Modelo 1473), persistencia de datos mutables y selección de backend X11/Wayland bajo GLFW 3.3.
 
 ---
 
@@ -431,8 +431,8 @@ Este proyecto se distribuye bajo la licencia **GNU General Public License v2.0 (
 ### [2.0.0] - Modernización a openFrameworks 0.12.1, Multi-GPU y Correcciones QA
 - Actualización completa de openFrameworks 0.9.3 a **openFrameworks 0.12.1** (C++17/C++20, GLFW 3.3, OpenGL 3.2 Core GLSL 150 con respaldo `--gl2`, `ofXml` pugixml y OpenCV 4).
 - Pipeline AppImage actualizado a Ubuntu 22.04 con SHAs de addons fijados, purga de `libgomp`/GL/X11/libstdc++/libusb del anfitrión, opciones GLVND multi-GPU (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--wayland`, `--setup-kinect`, `--uninstall-kinect`, `--diagnostics`) y actualización automática de shaders/temas/fuentes entre versiones.
-- Robustecimiento gráfico NVIDIA y estabilidad USB/Kinect: sincronización OpenGL `GLsync` entre actualización de FBO y proyector, `__GL_THREADED_OPTIMIZATIONS=0` por defecto, eliminado use-after-move y giro continuo de CPU al 100% en `KinectGrabber`, corregido desbordamiento en `applySpaceFilter()` e inpainting, reconexión limpia `reinitKinect()` y watchdog progresivo fuera del hilo UI, reglas `udev` con `PULSE_IGNORE`/`ID_MM_DEVICE_IGNORE` para audio K4W, desactivación de autosuspensión USB en hubs padres, `libusb_set_auto_detach_kernel_driver` en todas las interfaces y búfer kernel `usbfs_memory_mb` de **128 MB**.
-- Rendimiento, precisión y distribución: malla renderizada con `ofVboMesh`, FBO de curvas de nivel `GL_R16F` en GL 3.2 Core, optimización de emparejamiento de islas (búsqueda gruesa-fina 5°/1°) y Boids, omisión de FBOs vacíos en reposo, corrección de OOB/fugas/divisiones por cero en controladores y shaders, respaldo automático de ruta de datos editable en Windows/macOS y limpieza de proyectos VS2022 (`x64`, `v143`) y Xcode (`10.15+`, C++17, Apple Silicon/Universal).
+- Robustecimiento gráfico NVIDIA y estabilidad USB/Kinect: sincronización OpenGL `GLsync` entre actualización de FBO y proyector, `__GL_THREADED_OPTIMIZATIONS=0` por defecto, eliminado use-after-move, condiciones de carrera al publicar `storedframes` y giro continuo de CPU al 100% en `KinectGrabber`, corregido desbordamiento en `applySpaceFilter()` e inpainting, reconexión limpia `reinitKinect()` y watchdog progresivo fuera del hilo UI, reglas `udev` con `PULSE_IGNORE`/`ID_MM_DEVICE_IGNORE` para audio K4W, desactivación de autosuspensión USB en hubs padres, `libusb_set_auto_detach_kernel_driver` en todas las interfaces y búfer kernel `usbfs_memory_mb` de **128 MB**.
+- Rendimiento, precisión y distribución: malla renderizada con `ofVboMesh`, FBO de curvas de nivel `GL_R16F` en GL 3.2 Core, optimización de emparejamiento de islas (búsqueda gruesa-fina 5°/1°) y Boids, omisión de FBOs vacíos en reposo, reinicio/pausa limpios en recalibración y modal elevado, corrección de límites en `CheckAndNormalizeKinectROI`, validación XML en `loadSettings`, corrección de OOB/fugas/divisiones por cero en controladores y shaders, respaldo automático de ruta de datos editable en Windows/macOS y actualización de metadatos VS2022 (`x64`, `v143`, C++17) y Xcode (`10.15+`, C++17; regenerar con Project Generator de OF 0.12.1 para enlazar OpenCV 4).
 
 ### Mejoras Modernas de Linux y Portabilidad
 - Generación de AppImage x86_64 portable.

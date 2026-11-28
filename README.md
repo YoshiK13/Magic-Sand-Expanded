@@ -74,8 +74,8 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
 
 #### Compiling from Source:
 1. Install **openFrameworks 0.12.1** for Visual Studio and clone the required addons (`ofxCv`, `ofxParagraph`, `ofxDatGui`, `ofxModal`) into `OF_ROOT/addons/`.
-2. Run the PowerShell addon patcher (`patches/patch_addons_of012.ps1`) to apply C++17 / OpenCV 4 / K4W Kinect fixes to `OF_ROOT/addons/`.
-3. Open [Magic-Sand.sln](Magic-Sand.sln) using **Visual Studio 2022** (**x64** platform, toolset `v143`, C++17; Win32 is unsupported in openFrameworks 0.12.1) — or regenerate project files cleanly with the openFrameworks Project Generator.
+2. Run the PowerShell addon patcher (`patches/patch_addons_of012.ps1`) to apply C++17/C++20, OpenCV 4, and K4W Kinect fixes to `OF_ROOT/addons/`.
+3. Regenerate the solution/project files with the **openFrameworks 0.12.1 Project Generator** (required so OpenCV 4 binaries such as `opencv_world4*.lib` are linked instead of legacy pre-generator metadata), or open [Magic-Sand.sln](Magic-Sand.sln) in **Visual Studio 2022** (**x64** platform, toolset `v143`, C++17; `Win32` is unsupported in openFrameworks 0.12.1) after verifying OpenCV 4 library links.
 
 *Note on Data Persistence:* If Magic Sand is installed into a read-only location (such as `Program Files`), mutable settings and calibration files are automatically redirected to `%APPDATA%\Magic-Sand\data\`.
 
@@ -91,7 +91,7 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
 *Note on Data Persistence:* If the `.app` bundle's `data/` directory is read-only (e.g., `/Applications` or App Translocation), mutable settings and calibration files are automatically stored in `~/Library/Application Support/Magic-Sand/data/`.
 
 #### Compiling from Source:
-- Run `patches/patch_addons_of012.sh <OF_ROOT>/addons` and open [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) (configured for C++17, `MACOSX_DEPLOYMENT_TARGET >= 10.15`) or regenerate with the openFrameworks 0.12.1 Project Generator for Apple Silicon / Universal macOS targets.
+- Run `patches/patch_addons_of012.sh <OF_ROOT>/addons` and regenerate [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) with the **openFrameworks 0.12.1 Project Generator** (required to update legacy OpenCV 2.4 / libusb library paths to OF 0.12.1 OpenCV 4 and macOS `10.15+` / Apple Silicon / Universal C++17 targets).
 - Grant camera permissions when prompted under **System Settings > Privacy & Security > Camera** (`NSCameraUsageDescription` is included in `openFrameworks-Info.plist`).
 
 ---
@@ -157,10 +157,10 @@ By default, the software starts in a **setup** mode:
 To calibrate the geometric correspondence between the Kinect 3D depth sensor and the 2D projector window:
 
 1. **Flatten the sand** in the sandbox as evenly as possible.
-2. Verify that you see either the depth image or the color image from the Kinect in the main UI (click **advanced | Display Kinect Depth View**).
-3. Press **Calibration | Manually Draw Sand Region**.
+2. Verify that you see either the depth image or the color image from the Kinect in the main UI (toggle **Advanced | Display kinect depth view** or **Advanced | Display kinect color view**).
+3. Press **Calibration | Manually define sand region**.
 4. Define the sand region by clicking and dragging a rectangle with the mouse over the Kinect Depth or Color view in the operator window.
-5. Press **Automatically Calibrate Kinect & Projector**: a series of Chessboard patterns will now be projected sequentially onto the sand.
+5. Press **Calibration | Automatically calibrate kinect & projector**: a series of Chessboard patterns will now be projected sequentially onto the sand.
 6. When prompted on screen, **cover the sandbox with a light piece of cardboard or similar flat board** at an elevated level.
 7. Click **OK**: another series of Chessboard patterns will be projected onto the board surface to establish the 3D elevation plane.
 
@@ -174,7 +174,7 @@ If the calibration is successful, the status window will update indicating that 
 - **Use a perfectly flat, matte cover:** For the second calibration stage, ensure the board or cardboard is completely flat. If it bends or flexes, height calibration will be skewed. Furthermore, use a **matte** surface (non-glossy), as glossy materials cause specular reflection that blinds the Kinect infrared depth sensor.
 
 #### Debug Mode for Calibration:
-If calibration does not succeed, enable **advanced | Dump Debug** and run the calibration procedure again. Debug image files and logs will be written to the `data/DebugFiles/` folder to help diagnose point detection issues.
+If calibration does not succeed, enable **Advanced | Dump Debug** and run the calibration procedure again. Debug image files and logs will be written to `data/DebugFiles/` (which resolves to `~/Magic-Sand/data/DebugFiles/` or portable `./data/DebugFiles/` on Linux AppImage, and the mutable user data folder on read-only Windows/macOS installs).
 
 ---
 
@@ -185,7 +185,7 @@ In many permanent installations, museums, or exhibitions, physical constraints r
 When mounted in this orientation, without adjustment, projected text, HUD countdowns, and animal models would appear upside-down, and simulated creatures would appear to move backwards.
 
 ### Enabling Inverted Mode:
-- **Via User Interface:** In the operator window on the left, expand the **`advanced`** folder and check the **`Inverted`** toggle.
+- **Via User Interface:** In the operator window on the left, expand the **`Advanced`** folder and check the **`Inverted`** toggle.
 - **Via Configuration File:** In `settings/kinectProjectorSettings.xml`, set:
   ```xml
   <Inverted>1</Inverted>
@@ -205,17 +205,17 @@ All interactive game modes, debugging routines, and snapshot tools can be trigge
 | Key | Mode / Context | Function / Description |
 | :---: | :--- | :--- |
 | <kbd>Space</kbd> | `SETUP` Mode | **Start Application:** Exits setup mode and starts active topographic contour projection on the sand. |
-| <kbd>Space</kbd> | `RUNNING` Mode | **Shape an Island:** Starts the island game (if idle), or advances stages / submits current shape during play. |
-| <kbd>f</kbd> or <kbd>r</kbd> | `RUNNING` Mode | **The Sandimals / Stop Game:** Starts the 2-player Sandimals game (Standard mode), or terminates the active island game. |
-| <kbd>1</kbd> | `RUNNING` Mode | Starts *The Sandimals* in **Absolute Beginner** mode (Level 0). |
-| <kbd>2</kbd> | `RUNNING` Mode | Starts *The Sandimals* in **Novice** mode (Level 1). |
-| <kbd>3</kbd> | `RUNNING` Mode | Starts *The Sandimals* in **Standard** mode (Level 2). |
-| <kbd>4</kbd> | `RUNNING` Mode | Starts *The Sandimals* in **Expert** mode (Level 3). |
-| <kbd>m</kbd> | `RUNNING` Mode | Starts the **Animals and their Mothers** cooperative pathfinding game. |
+| <kbd>Space</kbd> | `RUNNING` Mode | **Shape an Island:** Starts the island game (if idle), or advances stages / submits current shape during play (when *The Sandimals* is idle). |
+| <kbd>f</kbd> or <kbd>r</kbd> | `RUNNING` Mode | **The Sandimals / Stop Game:** Starts or stops *The Sandimals* (Standard mode, Level 2), or terminates the active *Shape an Island* game. |
+| <kbd>1</kbd> | `RUNNING` Mode | Starts (or stops, if active) *The Sandimals* in **Absolute Beginner** mode (Level 0) when *Shape an Island* is idle. |
+| <kbd>2</kbd> | `RUNNING` Mode | Starts (or stops, if active) *The Sandimals* in **Novice** mode (Level 1) when *Shape an Island* is idle. |
+| <kbd>3</kbd> | `RUNNING` Mode | Starts (or stops, if active) *The Sandimals* in **Standard** mode (Level 2) when *Shape an Island* is idle. |
+| <kbd>4</kbd> | `RUNNING` Mode | Starts (or stops, if active) *The Sandimals* in **Expert** mode (Level 3) when *Shape an Island* is idle. |
+| <kbd>m</kbd> | `RUNNING` Mode | Starts the **Animals and their Mothers** cooperative pathfinding game (when *Shape an Island* is idle). |
 | <kbd>c</kbd> | Any State | **Color Snapshot:** Captures and saves the current Kinect RGB camera frame to disk. |
 | <kbd>d</kbd> | Any State | **Depth Snapshot:** Captures and saves the current filtered Kinect depth frame to disk. |
-| <kbd>t</kbd> | `RUNNING` Mode | **Real-Time Test:** Launches real-time contour and landmark matching evaluation (`RealTimeTestMe`). |
-| <kbd>w</kbd> | `RUNNING` Mode | **Debug Test:** Runs offline contour and landmark matching test routines (`DebugTestMe`). |
+| <kbd>t</kbd> | Any State | **Real-Time Test:** Launches real-time contour and landmark matching evaluation (`RealTimeTestMe`). |
+| <kbd>w</kbd> | Any State | **Debug Test:** Runs offline contour and landmark matching test routines (`DebugTestMe`). |
 
 ---
 
@@ -422,7 +422,7 @@ This project is licensed under the **GNU General Public License v2.0 (GPL-2.0)**
 - **Projector-Camera Calibration:** Based on [ofxKinectProjectorToolkit](https://github.com/genekogan/ofxKinectProjectorToolkit) by **Gene Kogan**.
 - **openFrameworks Port & Multi-Platform UI:** Designed, ported, and maintained by **Thomas Wolf** ([thomwolf.io](https://thomwolf.io)).
 - **Educational Games & Match Algorithms:** *Shape an Island*, *The Sandimals*, and difficulty level engines developed by **Rasmus R. Paulsen** ([DTU Compute](http://people.compute.dtu.dk/rapa)).
-- **Modern Linux & AppImage Compatibility:** Modern kernel udev rules, expanded USB buffer scripts, Kinect v1 K4W (Model 1473) camera-only patch, mutable data persistence, and Wayland compatibility shims.
+- **Modern Linux & AppImage Compatibility:** Modern kernel udev rules, expanded USB buffer scripts, Kinect v1 K4W (Model 1473) camera-only patch, mutable data persistence, and GLFW 3.3 X11/Wayland backend selection.
 
 ---
 
@@ -431,8 +431,8 @@ This project is licensed under the **GNU General Public License v2.0 (GPL-2.0)**
 ### [2.0.0] - openFrameworks 0.12.1 Modernization, Multi-GPU & QA Remediation
 - Upgraded codebase from openFrameworks 0.9.3 to **openFrameworks 0.12.1** (C++17/C++20, GLFW 3.3, OpenGL 3.2 Core GLSL 150 with `--gl2` fallback, `pugixml` `ofXml`, and OpenCV 4).
 - Upgraded Linux AppImage build pipeline to Ubuntu 22.04 with pinned addon SHAs, purged `libgomp`/GL/X11/libstdc++/libusb host libraries, GLVND multi-GPU launcher options (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--wayland`, `--setup-kinect`, `--uninstall-kinect`, `--diagnostics`), and automatic shader/theme/font asset syncing across upgrades.
-- Hardened NVIDIA dual-window stability & Kinect/USB resilience: added OpenGL `GLsync` fences between FBO updates and projector redraws, disabled `__GL_THREADED_OPTIMIZATIONS` by default, eliminated `KinectGrabber` use-after-move and 100% CPU spin-loops, fixed `applySpaceFilter()` heap overflow and inpainting, added clean `reinitKinect()` + startup/stall watchdog off the main UI thread, PulseAudio/ModemManager udev ignores for K4W audio subdevices, parent USB hub autosuspend disabling, `libusb_set_auto_detach_kernel_driver`, and **128 MB** `usbfs_memory_mb` setup.
-- Performance, precision & packaging improvements: migrated sandbox mesh rendering to `ofVboMesh`, upgraded the contour-line FBO to `GL_R16F` on GL 3.2 Core, optimized island matching (coarse-to-fine 5°/1° search) and Boids flocking, skipped empty FBO clears/draws when idle, fixed OOB/leak/div-by-zero bugs across controllers and shaders, added Windows/macOS mutable user data fallback, and cleaned VS2022 (`x64`, `v143`) and Xcode (`10.15+`, C++17, universal/Apple Silicon) project files.
+- Hardened NVIDIA dual-window stability & Kinect/USB resilience: added OpenGL `GLsync` fences between FBO updates and projector redraws, disabled `__GL_THREADED_OPTIMIZATIONS` by default, eliminated `KinectGrabber` use-after-move, `storedframes` channel publish races, and 100% CPU spin-loops, fixed `applySpaceFilter()` heap overflow and inpainting, added clean `reinitKinect()` + startup/stall watchdog off the main UI thread, PulseAudio/ModemManager udev ignores for K4W audio subdevices, parent USB hub autosuspend disabling, `libusb_set_auto_detach_kernel_driver`, and **128 MB** `usbfs_memory_mb` setup.
+- Performance, precision & packaging improvements: migrated sandbox mesh rendering to `ofVboMesh`, upgraded the contour-line FBO to `GL_R16F` on GL 3.2 Core, optimized island matching (coarse-to-fine 5°/1° search) and Boids flocking, skipped empty FBO clears/draws when idle, fixed calibration resets/modal pauses, `CheckAndNormalizeKinectROI` full-frame bounds, `loadSettings` XML validation, and OOB/leak/div-by-zero bugs across controllers and shaders, added Windows/macOS mutable user data fallback, and updated VS2022 (`x64`, `v143`, C++17) and Xcode (`10.15+`, C++17) metadata (regenerate via OF 0.12.1 Project Generator for OpenCV 4 linking).
 
 ### Modern Linux & Portability Enhancements
 - Added standalone x86_64 AppImage build pipeline with glibc 2.23+ backwards compatibility (on Phase 1 OF 0.9.3 branch `feat/universal-gpu-compat`).
