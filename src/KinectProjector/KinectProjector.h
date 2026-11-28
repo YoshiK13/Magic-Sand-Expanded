@@ -25,6 +25,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #define __GreatSand__KinectProjector__
 
 #include <iostream>
+#include <memory>
+#include <vector>
 #include "ofMain.h"
 #include "ofxOpenCv.h"
 #include "ofxCv.h"
@@ -48,6 +50,7 @@ public:
 class KinectProjector {
 public:
     KinectProjector(std::shared_ptr<ofAppBaseWindow> const& p);
+    ~KinectProjector();
     
     // Running loop functions
     void setup(bool sdisplayGui);
@@ -169,6 +172,9 @@ public:
     bool isCalibrationUpdated(){ // To be called after update()
         return projKinectCalibrationUpdated;
     }
+    bool isNewFrame() const {
+        return newFrameReceived;
+    }
 
 	// The overall application stat
 	enum Application_state
@@ -265,6 +271,8 @@ private:
     // State variables
     bool secondScreenFound;
 	bool kinectOpened;
+	bool kinectStalled;
+	bool newFrameReceived;
 	float lastKinectOpenTry;
 	bool ROIcalibrated;
     bool projKinectCalibrated;
@@ -297,7 +305,7 @@ private:
     //kinect buffer
     ofxCvFloatImage             FilteredDepthImage;
     ofxCvColorImage             kinectColorImage;
-    ofVec2f*                    gradField;
+    std::vector<ofVec2f>        gradField;
 	ofFpsCounter                fpsKinect;
 	ofxDatGuiTextInput*         fpsKinectText;
 
@@ -321,7 +329,7 @@ private:
     int fishInd;
     
     // Calibration variables
-    ofxKinectProjectorToolkit*  kpt;
+    std::unique_ptr<ofxKinectProjectorToolkit> kpt;
     vector<ofVec2f>             currentProjectorPoints;
     vector<cv::Point2f>         cvPoints;
     vector<ofVec3f>             pairsKinect;
@@ -352,7 +360,7 @@ private:
     float maxOffsetBack;
     
     // Autocalib points
-    ofPoint* autoCalibPts; // Center of autocalib chess boards
+    std::vector<ofPoint> autoCalibPts; // Center of autocalib chess boards
     int currentCalibPts;
     int trials;
     bool upframe;

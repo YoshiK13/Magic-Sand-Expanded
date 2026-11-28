@@ -28,7 +28,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 CMapGameController::CMapGameController()
 {
 	DataBaseDir = "mapGame/";
-	setDebug(true);
+	setDebug(false);
 
 	int xmin = 0;
 	int ymin = 0;
@@ -39,18 +39,11 @@ CMapGameController::CMapGameController()
 	MaxSearchAngle = 180 + 45;
 
 	ROI = cv::Rect(xmin, ymin, xmax - xmin, ymax - ymin);
-	referenceMapHandler.Init();
 	ShowScore = false;
 	ButtonPressTime = -1;
 
-	std::string SplashScreenFname = DataBaseDir + "art/IslandGameSplashScreen.png";
-	if (!splashScreen.loadImage(SplashScreenFname))
-	{
-		ofLogVerbose("CMapGameController()") << "could not read splash screen ";
-	}
-
 	CheckedForIsland = 0;
-	LastTimeEvent = ofGetElapsedTimef();;
+	LastTimeEvent = ofGetElapsedTimef();
 	doShowMatchResultContourLines = true;
 	SetupGameSequence();
 }
@@ -63,10 +56,16 @@ void CMapGameController::setup(std::shared_ptr<KinectProjector> const& k)
 {
 	kinectProjector = k;
 
+	std::string SplashScreenFname = DataBaseDir + "art/IslandGameSplashScreen.png";
+	if (!splashScreen.load(SplashScreenFname))
+	{
+		ofLogVerbose("CMapGameController") << "could not read splash screen: " << SplashScreenFname;
+	}
+
 	ofTrueTypeFont::setGlobalDpi(72);
-	if (!scoreFont.loadFont("verdana.ttf", 64))
+	if (!scoreFont.load("verdana.ttf", 64))
 		std::cout << "Could not read font verdana.ttf" << std::endl;
-	if (!nameFont.loadFont("verdana.ttf", 128))
+	if (!nameFont.load("verdana.ttf", 128))
 		std::cout << "Could not read font verdana.ttf" << std::endl;
 
 	//if (!nameFont.loadFont("cooperBlack.ttf", 64))
@@ -487,7 +486,7 @@ bool CMapGameController::CreateWelcomeScreen()
 		std::string referenceImage = DataBaseDir + "ReferenceData/" + RefMap + "_Splash.png";
 
 		ofImage temp;
-		if (!temp.loadImage(referenceImage))
+		if (!temp.load(referenceImage))
 		{
 			ofLogVerbose("CMapGameController") << "CreateWelcomeScreen(): could not read " + referenceImage;
 			return false;
@@ -769,12 +768,12 @@ void CMapGameController::setDebug(bool flag)
 
 	if (flag)
 	{
-		std::string BaseDir = "data//mapGame//DebugFiles//";
+		std::string BaseDir = "data/mapGame/DebugFiles/";
         // TODO: Find a way to create folder both on Win/Mac
         //		mkdir(BaseDir.c_str());
 
 		// By default the application looks in data
-		debugBaseDir = "mapGame//DebugFiles//";
+		debugBaseDir = "mapGame/DebugFiles/";
 	}
 }
 
@@ -798,6 +797,9 @@ bool CMapGameController::GetActualBinaryLandImage()
 
 void CMapGameController::RemoveBorderBlobs(cv::Mat& image)
 {
+	if (image.rows < 2 || image.cols < 2)
+		return;
+
 	const uchar white(255);
 
 	// do top and bottom row
@@ -1271,7 +1273,7 @@ bool CMapGameController::ReferenceToCM(cv::Mat& I, cv::Mat& Iout, double &rCMx, 
 bool CMapGameController::SafeReadBinaryImage(cv::Mat &img, const std::string &fname)
 {
 	ofImage temp;
-	if (!temp.loadImage(fname))
+	if (!temp.load(fname))
 	{
 		ofLogVerbose("CMapGameController") << "SafeReadBinaryImage(): could not read " + fname;
 		return false;
@@ -1745,10 +1747,10 @@ bool CMapGameController::CreateScoreTexts(bool intermediate)
 		}
 		else
 		{
-			int currentHScore;
+			int highScore = 0;
 			std::string fname;
-			scoreTrackers[actRef].getHighScore(currentHScore, fname);
-			HScoreText << RefMapName + " High-Score: " << currentHScore;
+			scoreTrackers[actRef].getHighScore(highScore, fname);
+			HScoreText << RefMapName + " High-Score: " << highScore;
 		}
 		HiScoreText = HScoreText.str();
 	}
@@ -1780,7 +1782,7 @@ bool CMapGameController::ComputeProjectorMap()
 	std::string referenceImage = DataBaseDir + "ReferenceData/" + RefMap + ".png";
 
 	ofImage temp;
-	if (!temp.loadImage(referenceImage))
+	if (!temp.load(referenceImage))
 	{
 		ofLogVerbose("CMapGameController") << "ComputeProjectorMap(): could not read " + referenceImage;
 		return false;

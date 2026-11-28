@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #define __GreatSand__SandSurfaceRenderer__
 
 #include <iostream>
+#include <memory>
 #include "ofMain.h"
 #include "../KinectProjector/KinectProjector.h"
 #include "ColorMap.h"
@@ -65,6 +66,7 @@ private:
 class SandSurfaceRenderer {
 public:
     SandSurfaceRenderer(std::shared_ptr<KinectProjector> const& k, std::shared_ptr<ofAppBaseWindow> const& p);
+    ~SandSurfaceRenderer();
     
     // Main loop function
     void setup(bool sdisplayGui);
@@ -108,10 +110,11 @@ private:
     ofMatrix4x4                 transposedKinectProjMatrix;
     ofMatrix4x4                 transposedKinectWorldMatrix;
 
-    // Mesh
-    ofMesh mesh;
+    // Mesh (resident in VRAM for high FPS on NVIDIA & Mesa)
+    ofVboMesh mesh;
     int meshwidth;          //Mesh size
     int meshheight;
+    bool surfaceDirty;
     
     // Shaders
     ofShader elevationShader;

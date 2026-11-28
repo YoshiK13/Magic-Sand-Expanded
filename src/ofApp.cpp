@@ -38,7 +38,7 @@ void ofApp::setup() {
 	kinectProjector->setup(true);
 	
 	// Setup sandSurfaceRenderer
-	sandSurfaceRenderer = new SandSurfaceRenderer(kinectProjector, projWindow);
+	sandSurfaceRenderer = std::make_unique<SandSurfaceRenderer>(kinectProjector, projWindow);
 	sandSurfaceRenderer->setup(true);
 	
 	// Retrieve variables

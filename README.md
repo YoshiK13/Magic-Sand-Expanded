@@ -1,7 +1,7 @@
 # Magic Sand
 
 [![License: GPL v2](https://img.shields.io/badge/License-GPL_v2-blue.svg)](COPYING)
-[![openFrameworks 0.9.3](https://img.shields.io/badge/openFrameworks-0.9.3-brightgreen.svg)](https://openframeworks.cc/)
+[![openFrameworks 0.12.1](https://img.shields.io/badge/openFrameworks-0.12.1-brightgreen.svg)](https://openframeworks.cc/)
 [![Platform](https://img.shields.io/badge/Platform-Linux%20%7C%20Windows%20%7C%20macOS-orange.svg)](#operating-system-instructions)
 
 > **Language / Idioma:** **English** | [Versión en Español (README.es.md)](README.es.md)
@@ -73,28 +73,28 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
    - On Windows 10 and 11 machines with USB 3.0 ports, it can sometimes be necessary to unplug and re-plug the Kinect USB cable several times after starting the application until the depth feed initializes.
 
 #### Compiling from Source:
-- Open [Magic-Sand.sln](Magic-Sand.sln) using Visual Studio 2015 (toolset v140) linked with openFrameworks 0.9.3 for Windows.
+1. Install **openFrameworks 0.12.1** for Visual Studio and clone the required addons (`ofxCv`, `ofxParagraph`, `ofxDatGui`, `ofxModal`) into `OF_ROOT/addons/`.
+2. Run the PowerShell addon patcher (`patches/patch_addons_of012.ps1`) to apply C++17 / OpenCV 4 / K4W Kinect fixes to `OF_ROOT/addons/`.
+3. Open [Magic-Sand.sln](Magic-Sand.sln) using **Visual Studio 2022** (toolset `v143`, C++17) — or regenerate project files cleanly with the openFrameworks Project Generator.
 
 ---
 
-### Mac OS X (Mac OS X 10.8+)
+### macOS (macOS 10.15+)
 
 #### Quick Start:
-1. Download the Magic Sand pre-built release for Mac and extract it anywhere on your system.
+1. Download the Magic Sand pre-built release for macOS and extract it anywhere on your system.
 2. Connect your Kinect (with AC power) and projector.
 3. Launch `Magic Sand.app`.
 
 #### Compiling from Source:
-- Open [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) with Xcode configured with openFrameworks 0.9.3.
-- On modern macOS versions (Mojave and newer), grant camera permissions when prompted under **System Settings > Privacy & Security > Camera**.
+- Run `patches/patch_addons_of012.sh <OF_ROOT>/addons` and open [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) with Xcode configured with **openFrameworks 0.12.1** (`MACOSX_DEPLOYMENT_TARGET >= 10.15`).
+- Grant camera permissions when prompted under **System Settings > Privacy & Security > Camera** (`NSCameraUsageDescription` is included in `openFrameworks-Info.plist`).
 
 ---
 
 ### Linux
 
-Historically, Magic Sand had no official pre-built Linux binaries and only provided experimental makefiles. In early builds, multiple display management under Linux presented issues, often requiring users to run solely on the projector without a secondary operator screen (displaying the GUI directly onto the sand).
-
-The current repository provides modern packaging via a standalone **AppImage** that addresses dual-window rendering, user permissions, and persistent data storage.
+This repository provides a modern **AppImage** pipeline (`./build_linux.sh`) built on **openFrameworks 0.12.1 (GLFW 3.3 + OpenGL 3.2 Core + GL2 fallback)** with dual-window rendering, USB/udev auto-configuration, and persistent user data storage.
 
 #### 1. Running via Standalone AppImage:
 ```bash
@@ -102,8 +102,14 @@ chmod +x Magic-Sand-x86_64.AppImage
 ./Magic-Sand-x86_64.AppImage
 ```
 
-#### 2. Kinect Driver & Kernel USB Buffer Configuration:
-Kinect v1 requires system udev rules and an expanded USB memory buffer (64 MB) in the kernel to prevent frame drops in dual depth/RGB streaming:
+Available launcher options:
+- `--gpu=auto|nvidia|mesa|software`: Select active OpenGL/GLX provider or software rasterizer.
+- `--gl2`: Force legacy OpenGL 2.1 compatibility renderer instead of GL 3.2 Core.
+- `--wayland`: Use native Wayland backend instead of XWayland/X11 (X11/XWayland is default for multi-monitor projector placement).
+- `--diagnostics`: Print GPU, display session, USB/Kinect kernel state (`usbfs_memory_mb`, `gspca_kinect`, `lsusb`), and `ldd` shared library checks, then exit.
+
+#### 2. Kinect Driver, Blacklist & Kernel USB Buffer Configuration:
+Kinect v1 (Xbox 360 Model 1414 & K4W Model 1473) requires udev rules, blacklisting the conflicting `gspca_kinect` kernel module, disabling USB autosuspend on the parent hub, and expanding `usbfs_memory_mb` to **128 MB** to prevent isochronous frame drops:
 ```bash
 # Automated setup through AppImage argument:
 ./Magic-Sand-x86_64.AppImage --setup-kinect
@@ -118,18 +124,11 @@ Because AppImage mounts a read-only filesystem (SquashFS), configuration files a
 - **Default:** `~/Magic-Sand/data/`
 - **Portable Mode:** If a folder named `data` or `Magic-Sand-Data` is located next to the AppImage file, that directory is used instead.
 
-All calibration files (`calibration.xml`), projector settings, custom colormaps, and high scores are preserved across sessions.
+Engine assets (`shaders/`, `shadersGL2/`, `shadersGL3/`, `ofxbraitsch/`, `*.ttf`) are automatically refreshed on AppImage updates, while all calibration files (`calibration.xml`), projector settings, custom colormaps, and high scores are preserved across sessions.
 
-#### 4. Linux Graphics Compatibility Notice (NVIDIA / Intel / AMD):
-- **Supported & Recommended:** **Intel Integrated Graphics** and **AMD Radeon** cards using open-source **Mesa / Gallium** drivers.
-- **NVIDIA Status (Experimental / Not Guaranteed):**
-  > [!WARNING]
-  > At this time, **stable operation on Linux systems using NVIDIA graphics cards is NOT guaranteed** (neither with proprietary drivers nor on dual-GPU laptops using NVIDIA Optimus / PRIME offload).
-  >
-  > **Known technical constraints:**
-  > 1. openFrameworks 0.9.3 and GLFW 3.1 may fail to initialize or retain OpenGL/GLX contexts with proprietary NVIDIA driver versions.
-  > 2. On modern Linux desktop sessions running **Wayland**, NVIDIA drivers frequently trigger protocol errors under XWayland (though an integrated `libxwayland_fix.so` shim is included to mitigate common crashes).
-  > 3. Although experimental PRIME render offload parameters (`__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia`) are included in the launcher, if you experience black windows, segmentation faults, or severe frame drops, we recommend switching your desktop session to **X11 (Xorg)** or forcing execution on an Intel/AMD GPU.
+#### 4. Linux Graphics Compatibility (NVIDIA / Intel / AMD):
+- **Intel & AMD (Mesa / Gallium):** Full native support on X11 and XWayland.
+- **NVIDIA (Proprietary Drivers & PRIME Offload):** Uses GL 3.2 Core via GLFW 3.3 / GLVND without bundling host GL/X11/libstdc++/USB libraries. Use `--gpu=nvidia` on Optimus/PRIME laptops or `--gl2` if testing legacy shaders on older GPUs. Run `./Magic-Sand-x86_64.AppImage --diagnostics` if troubleshooting drivers or USB enumeration.
 
 ---
 
@@ -423,10 +422,15 @@ This project is licensed under the **GNU General Public License v2.0 (GPL-2.0)**
 
 ## Changelog
 
+### [2.0.0] - openFrameworks 0.12.1 Modernization, Multi-GPU & QA Remediation
+- Upgraded codebase from openFrameworks 0.9.3 to **openFrameworks 0.12.1** (C++17, GLFW 3.3, OpenGL 3.2 Core GLSL 150 with `--gl2` fallback, `pugixml` `ofXml`, and OpenCV 4).
+- Upgraded Linux AppImage build pipeline to Ubuntu 22.04 with GLVND multi-GPU launcher options (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--wayland`, `--diagnostics`), and immutable shader/theme/font asset syncing across upgrades.
+- Hardened `KinectGrabber` threading & USB stability: eliminated use-after-move depth buffer corruption and spin-loop 100% CPU usage, fixed `applySpaceFilter()` heap overflow and inpainting bugs, moved Kinect connection + 5s frame watchdog off the main UI thread, and added `gspca_kinect` blacklisting, K4W audio PIDs, USB hub autosuspend disabling, `auto_detach_kernel_driver`, and **128 MB** `usbfs_memory_mb` setup.
+- Performance & reliability improvements: migrated sandbox surface mesh to `ofVboMesh` with dirty-flag shader updates, fixed leaks/OOB/div-by-zero across `SandSurfaceRenderer`, `ColorMap`, `TemporalFrameFilter`, `KinectProjector`, and game controllers, and updated VS2022 (`v143`), Xcode (`10.15+` + camera permission key), and Windows PowerShell addon patching (`patches/patch_addons_of012.ps1`).
+
 ### Modern Linux & Portability Enhancements
-- Added standalone x86_64 AppImage build pipeline with glibc 2.23+ backwards compatibility.
-- Added automated `setup_kinect_linux.sh` configuring non-invasive udev rules and persistent 64 MB USB kernel buffer memory.
-- Added `libxwayland_fix.so` shim to prevent GLFW 3.1 crashes on Wayland desktop environments.
+- Added standalone x86_64 AppImage build pipeline with glibc 2.23+ backwards compatibility (on Phase 1 OF 0.9.3 branch `feat/universal-gpu-compat`).
+- Added automated `setup_kinect_linux.sh` configuring non-invasive udev rules and persistent USB kernel buffer memory.
 - Added support for mutable user configuration directories (`~/Magic-Sand/data/` and local `./data/`).
 - Added hardware detection for Kinect for Windows v1 (Model 1473) opening `FREENECT_DEVICE_CAMERA` subdevice.
 - Added inverted projection orientation support (`Inverted` mode) for rear-mounted physical sandbox installations.

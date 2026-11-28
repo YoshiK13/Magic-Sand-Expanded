@@ -28,18 +28,14 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 CBoidGameController::CBoidGameController()
 {
 	DataBaseDir = "boidGame/";
-	setDebug(true);
+	setDebug(false);
+	gui = nullptr;
 
 	int xmin = 0;
 	int ymin = 0;
 	int xmax = 640;
 	int ymax = 480;
 		
-	std::string SplashScreenFname = DataBaseDir + "art/BoidGameSplashScreen.png";
-	if (!splashScreen.loadImage(SplashScreenFname))
-	{
-		ofLogVerbose("CBoidGameController()") << "could not read splash screen ";
-	}
 	GameDifficulty = 2;
 
 	LastTimeEvent = ofGetElapsedTimef();
@@ -49,18 +45,26 @@ CBoidGameController::CBoidGameController()
 
 CBoidGameController::~CBoidGameController()
 {
+	delete gui;
+	gui = nullptr;
 }
 
 void CBoidGameController::setup(std::shared_ptr<KinectProjector> const& k)
 {
 	kinectProjector = k;
 
+	std::string SplashScreenFname = DataBaseDir + "art/BoidGameSplashScreen.png";
+	if (!splashScreen.load(SplashScreenFname))
+	{
+		ofLogVerbose("CBoidGameController") << "could not read splash screen: " << SplashScreenFname;
+	}
+
 	ofTrueTypeFont::setGlobalDpi(72);
-	if (!scoreFont.loadFont("verdana.ttf", 64))
+	if (!scoreFont.load("verdana.ttf", 64))
 		std::cout << "Could not read font verdana.ttf" << std::endl;
-	if (!scoreFontSmall.loadFont("verdana.ttf", 32))
+	if (!scoreFontSmall.load("verdana.ttf", 32))
 		std::cout << "Could not read font verdana.ttf" << std::endl;
-	if (!nameFont.loadFont("verdana.ttf", 128))
+	if (!nameFont.load("verdana.ttf", 128))
 		std::cout << "Could not read font verdana.ttf" << std::endl;
 
 	// Vehicles
@@ -549,11 +553,11 @@ void CBoidGameController::setDebug(bool flag)
 
 	if (flag)
 	{
-		std::string BaseDir = "data//boidGame//DebugFiles//";
+		std::string BaseDir = "data/boidGame/DebugFiles/";
 //		system("mkdir" + BaseDir.c_str());
 
 		// By default the application looks in data
-		debugBaseDir = "boidGame//DebugFiles//";
+		debugBaseDir = "boidGame/DebugFiles/";
 	}
 }
 

@@ -126,7 +126,7 @@ ofPoint Vehicle::slopesEffect(){
     desired = beachSlope;
     desired.normalize();
     desired *= topSpeed;
-    if(beach){
+    if(beach && beachDist > 0.0001f){
         desired /= beachDist; // The closest the beach is, the more we want to avoid it
     }
     velocityChange = desired - velocity;

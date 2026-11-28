@@ -22,6 +22,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #ifndef _TemporalFrameFilter_h_
 #define _TemporalFrameFilter_h_
 
+#include <vector>
+
 //! Temporal frame filter for colour images
 /** Can do temporal average and temporal median filtering
     Can be used for dealing with rolling shutter effects etc.*/
@@ -47,11 +49,11 @@ class CTemporalFrameFilter
 		unsigned char* getAverageFilteredColImage();
 
 	private:
-		unsigned char *imgDataBuffer;
+		std::vector<unsigned char> imgDataBuffer;
 
-		unsigned char *medianImg;
+		std::vector<unsigned char> medianImg;
 
-		unsigned char *imgDataBufferCol;
+		std::vector<unsigned char> imgDataBufferCol;
 
 		int currentFrame;
 

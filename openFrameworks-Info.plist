@@ -20,5 +20,7 @@
 	<string>1.0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.education</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Magic Sand uses the Kinect camera to scan the sandbox surface.</string>
 </dict>
 </plist>

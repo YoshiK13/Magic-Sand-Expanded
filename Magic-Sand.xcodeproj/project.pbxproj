@@ -290,6 +290,7 @@
 		B7F4845E1F545F3200C0812E /* TemporalFrameFilter.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TemporalFrameFilter.cpp; sourceTree = "<group>"; };
 		B7F4845F1F545F3200C0812E /* TemporalFrameFilter.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = TemporalFrameFilter.h; sourceTree = "<group>"; };
 		B7F484621F54633700C0812E /* BoidGameController.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = BoidGameController.cpp; path = Games/BoidGameController.cpp; sourceTree = "<group>"; };
+		A1B2C3D4E5F6000100000001 /* BaseGameController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = BaseGameController.h; path = Games/BaseGameController.h; sourceTree = "<group>"; };
 		B7F484631F54633700C0812E /* BoidGameController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = BoidGameController.h; path = Games/BoidGameController.h; sourceTree = "<group>"; };
 		B7F484641F54633700C0812E /* MapGameController.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; name = MapGameController.cpp; path = Games/MapGameController.cpp; sourceTree = "<group>"; };
 		B7F484651F54633700C0812E /* MapGameController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = MapGameController.h; path = Games/MapGameController.h; sourceTree = "<group>"; };
@@ -986,6 +987,7 @@
 		B7F484611F54632000C0812E /* Games */ = {
 			isa = PBXGroup;
 			children = (
+				A1B2C3D4E5F6000100000001 /* BaseGameController.h */,
 				B7F484621F54633700C0812E /* BoidGameController.cpp */,
 				B7F484631F54633700C0812E /* BoidGameController.h */,
 				B7F484641F54633700C0812E /* MapGameController.cpp */,
@@ -1463,13 +1465,6 @@
 				HEADER_SEARCH_PATHS = (
 					"$(OF_CORE_HEADERS)",
 					src,
-					src/libs/dlib,
-					src/libs/dlib/geometry,
-					src/libs/dlib/interfaces,
-					src/libs/dlib/matrix,
-					src/libs/dlib/matrix/lapack,
-					src/libs/dlib/memory_manager_stateless,
-					src/libs/dlib/unicode,
 					../../../addons/ofxCv/libs/ofxCv/include,
 					../../../addons/ofxCv/libs/CLD/include/CLD,
 					../../../addons/ofxCv/src,
@@ -1528,7 +1523,7 @@
 					../../../addons/ofxXmlSettings/libs,
 					../../../addons/ofxXmlSettings/src,
 				);
-				MACOSX_DEPLOYMENT_TARGET = 10.8;
+				MACOSX_DEPLOYMENT_TARGET = 10.15;
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_CPLUSPLUSFLAGS = (
 					"-D__MACOSX_CORE__",
@@ -1567,13 +1562,6 @@
 				HEADER_SEARCH_PATHS = (
 					"$(OF_CORE_HEADERS)",
 					src,
-					src/libs/dlib,
-					src/libs/dlib/geometry,
-					src/libs/dlib/interfaces,
-					src/libs/dlib/matrix,
-					src/libs/dlib/matrix/lapack,
-					src/libs/dlib/memory_manager_stateless,
-					src/libs/dlib/unicode,
 					../../../addons/ofxCv/libs/ofxCv/include,
 					../../../addons/ofxCv/libs/CLD/include/CLD,
 					../../../addons/ofxCv/src,
@@ -1632,7 +1620,7 @@
 					../../../addons/ofxXmlSettings/libs,
 					../../../addons/ofxXmlSettings/src,
 				);
-				MACOSX_DEPLOYMENT_TARGET = 10.8;
+				MACOSX_DEPLOYMENT_TARGET = 10.15;
 				OTHER_CPLUSPLUSFLAGS = (
 					"-D__MACOSX_CORE__",
 					"-mtune=native",
@@ -1664,13 +1652,6 @@
 				HEADER_SEARCH_PATHS = (
 					"$(OF_CORE_HEADERS)",
 					src,
-					src/libs/dlib,
-					src/libs/dlib/geometry,
-					src/libs/dlib/interfaces,
-					src/libs/dlib/matrix,
-					src/libs/dlib/matrix/lapack,
-					src/libs/dlib/memory_manager_stateless,
-					src/libs/dlib/unicode,
 					../../../addons/ofxCv/libs/ofxCv/include,
 					../../../addons/ofxCv/libs/CLD/include/CLD,
 					../../../addons/ofxCv/src,
@@ -1734,7 +1715,7 @@
 				INFOPLIST_FILE = "openFrameworks-Info.plist";
 				INSTALL_PATH = /Applications;
 				LIBRARY_SEARCH_PATHS = "$(inherited)";
-				MACOSX_DEPLOYMENT_TARGET = 10.8;
+				MACOSX_DEPLOYMENT_TARGET = 10.15;
 				OTHER_LDFLAGS = (
 					"$(OF_CORE_FRAMEWORKS)",
 					"$(OF_CORE_LIBS)",
@@ -1762,13 +1743,6 @@
 				HEADER_SEARCH_PATHS = (
 					"$(OF_CORE_HEADERS)",
 					src,
-					src/libs/dlib,
-					src/libs/dlib/geometry,
-					src/libs/dlib/interfaces,
-					src/libs/dlib/matrix,
-					src/libs/dlib/matrix/lapack,
-					src/libs/dlib/memory_manager_stateless,
-					src/libs/dlib/unicode,
 					../../../addons/ofxCv/libs/ofxCv/include,
 					../../../addons/ofxCv/libs/CLD/include/CLD,
 					../../../addons/ofxCv/src,
@@ -1832,7 +1806,7 @@
 				INFOPLIST_FILE = "openFrameworks-Info.plist";
 				INSTALL_PATH = /Applications;
 				LIBRARY_SEARCH_PATHS = "$(inherited)";
-				MACOSX_DEPLOYMENT_TARGET = 10.8;
+				MACOSX_DEPLOYMENT_TARGET = 10.15;
 				OTHER_LDFLAGS = (
 					"$(OF_CORE_FRAMEWORKS)",
 					"$(OF_CORE_LIBS)",

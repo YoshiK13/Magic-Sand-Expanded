@@ -22,7 +22,25 @@ if [ -f "$KINECT_CPP" ]; then
     echo "  ✓ ofxKinect patched (FREENECT_DEVICE_CAMERA)"
 fi
 
-# 2. ofxCv: C++20 forbids template-id on constructor declaration Tracker<T>()
+# 2. libfreenect (Linux): auto-detach kernel driver (snd_usb_audio) in fnusb_keep_alive_led
+USB_LIBUSB_C="$ADDONS_DIR/ofxKinect/libs/libfreenect/src/usb_libusb10.c"
+if [ -f "$USB_LIBUSB_C" ]; then
+    python3 - "$USB_LIBUSB_C" << 'PYEOF'
+import sys
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8", errors="replace") as f:
+    text = f.read()
+target = "\tres = libusb_claim_interface(audioHandle, 0);"
+replacement = "#ifdef __linux__\n\tlibusb_set_auto_detach_kernel_driver(audioHandle, 1);\n#endif\n\tres = libusb_claim_interface(audioHandle, 0);"
+if "libusb_set_auto_detach_kernel_driver(audioHandle, 1)" not in text and target in text:
+    text = text.replace(target, replacement, 1)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    print("  ✓ libfreenect usb_libusb10.c patched (auto_detach_kernel_driver on audioHandle)")
+PYEOF
+fi
+
+# 3. ofxCv: C++20 forbids template-id on constructor declaration Tracker<T>()
 TRACKER_H="$ADDONS_DIR/ofxCv/libs/ofxCv/include/ofxCv/Tracker.h"
 if [ -f "$TRACKER_H" ]; then
     sed -i.bak 's/Tracker<T>()/Tracker()/g' "$TRACKER_H"
@@ -30,7 +48,7 @@ if [ -f "$TRACKER_H" ]; then
     echo "  ✓ ofxCv Tracker.h patched (Tracker())"
 fi
 
-# 3. ofxDatGui, ofxModal, ofxParagraph: C++17/C++20 std:: qualifications and headers
+# 4. ofxDatGui, ofxModal, ofxParagraph: C++17/C++20 std:: qualifications and headers
 python3 - "$ADDONS_DIR" << 'PYEOF'
 import os, re, sys
 

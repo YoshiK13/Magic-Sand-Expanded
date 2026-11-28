@@ -20,6 +20,10 @@ General Public License for more details.
 ***********************************************************************/
 
 #pragma once
+#include <atomic>
+#include <functional>
+#include <mutex>
+#include <vector>
 #include "ofMain.h"
 #include "ofxOpenCv.h"
 #include "ofxCv.h"
@@ -53,11 +57,22 @@ public:
     void setGradFieldResolution(int sgradFieldresolution);
     
     void decStoredframes(){
-        storedframes -= 1;
+        int prev = storedframes.fetch_sub(1);
+        if (prev <= 1) {
+            storedframes.store(0);
+        }
     }
     
     bool isImageStabilized(){
-        return firstImageReady;
+        return firstImageReady.load();
+    }
+
+    bool isKinectOpened() const {
+        return kinectOpened.load();
+    }
+
+    bool isKinectStalled() const {
+        return kinectStalled.load();
     }
     
     bool isFrameNew(){
@@ -69,7 +84,10 @@ public:
     }
     
     float getRawDepthAt(int x, int y){
-        return kinectDepthImage.getData()[(int)(y*width+x)];
+        if (x < 0 || y < 0 || static_cast<unsigned int>(x) >= width || static_cast<unsigned int>(y) >= height || !kinectDepthImage.isAllocated()) {
+            return 0.0f;
+        }
+        return kinectDepthImage.getData()[y * width + x];
     }
     
 	ofMatrix4x4 getWorldMatrix();
@@ -96,7 +114,7 @@ public:
 
 	ofThreadChannel<ofFloatPixels> filtered;
 	ofThreadChannel<ofPixels> colored;
-	ofThreadChannel<ofVec2f*> gradient;
+	ofThreadChannel<std::vector<ofVec2f>> gradient;
     
 private:
 	void threadedFunction() override;
@@ -104,6 +122,7 @@ private:
     bool isInsideROI(int x, int y); // test is x, y is inside ROI
     void applySpaceFilter();
     void updateGradientField();
+    ofMatrix4x4 computeWorldMatrix();
     
 	// A simple inpainting algorithm to remove outliers in the depth
 	// Since the shader has no way of filtering outliers (0 and 4000 values mainly) it creates visual artifacts if they are not 
@@ -117,15 +136,18 @@ private:
 
 	bool newFrame;
     bool bufferInitiated;
-    bool firstImageReady;
-    int storedframes;
+    std::atomic<bool> firstImageReady;
+    std::atomic<int> storedframes;
     
     // Thread lambda functions (actions)
-	vector<std::function<void(KinectGrabber&)> > actions;
-	ofMutex actionsLock;
+	std::vector<std::function<void(KinectGrabber&)> > actions;
+	std::mutex actionsLock;
     
     // Kinect parameters
-	bool kinectOpened;
+	std::atomic<bool> kinectOpened;
+    std::atomic<bool> kinectStalled;
+    std::mutex worldMatrixLock;
+    ofMatrix4x4 cachedWorldMatrix;
     ofxKinect               kinect;
     unsigned int width, height; // Width and height of kinect frames
 	int minX, maxX; // , ROIwidth; // ROI definition
@@ -135,12 +157,12 @@ private:
     ofxCvColorImage         kinectColorImage;
     ofShortPixels     kinectDepthImage;
     ofFloatPixels filteredframe;
-    ofVec2f* gradField;
+    std::vector<ofVec2f> gradField;
     
     // Filtering buffers
-	float* averagingBuffer; // Buffer to calculate running averages of each pixel's depth value
-	float* statBuffer; // Buffer retaining the running means and variances of each pixel's depth value
-	float* validBuffer; // Buffer holding the most recent stable depth value for each pixel
+	std::vector<float> averagingBuffer; // Buffer to calculate running averages of each pixel's depth value
+	std::vector<float> statBuffer; // Buffer retaining the running means and variances of each pixel's depth value
+	std::vector<float> validBuffer; // Buffer holding the most recent stable depth value for each pixel
     
     // Gradient computation variables
     int gradFieldcols, gradFieldrows;
@@ -167,6 +189,4 @@ private:
 	bool doInPaint;
 
 	bool doFullFrameFiltering;
-    // Debug
-//    int blockX, blockY;
 };
