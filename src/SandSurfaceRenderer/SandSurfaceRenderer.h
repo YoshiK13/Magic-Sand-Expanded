@@ -89,6 +89,7 @@ private:
     // Private methods
     void setupMesh();
     void updateConversionMatrices();
+    void updateColorMapRanges();
     void updateRangesAndBasePlane();
     void drawSandbox();
     void prepareContourLinesFbo();

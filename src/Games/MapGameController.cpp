@@ -1021,8 +1021,8 @@ bool CMapGameController::ConnectedComponentAnalysis()
 	for (int i = 0; i < contours[maxID].size(); i++)
 	{
 		cv::Point pc = contours[maxID][i];
-		pc.x += kinectROI.x;
-		pc.y += kinectROI.y;
+		pc.x += safeROI.x;
+		pc.y += safeROI.y;
 
 		ofVec2f tp = kinectProjector->kinectCoordToProjCoord(pc.x, pc.y);
 		//tp.y = projRes.y - tp.y;
@@ -1843,6 +1843,7 @@ bool CMapGameController::ComputeProjectorMap()
 		ofLogVerbose("CMapGameController") << "ComputeProjectorMap(): could not read " + referenceImage;
 		return false;
 	}
+	temp.setImageType(OF_IMAGE_COLOR);
 	cv::Mat RefImage = ofxCv::toCv(temp.getPixels());
 
 	cv::Mat finalTrans = cv::getPerspectiveTransform(LMReferenceImage, LMsProj);

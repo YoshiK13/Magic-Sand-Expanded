@@ -492,6 +492,11 @@ void Fish::applyBehaviours(bool seekMother, std::vector<Fish>& vehicles, std::ve
 	{
 		fleeF = fleeEffect(dangers);
 	}
+	else
+	{
+		fleeF = ofVec2f(0);
+		isFleeing = false;
+	}
     
     //    separateF*=1;//2;
     seekF *= 1;

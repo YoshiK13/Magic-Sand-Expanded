@@ -113,23 +113,8 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
         settingsLoaded = true;
     }
     
-    //Set elevation Min and Max
-    elevationMin = -heightMap.getScalarRangeMin();
-    elevationMax = -heightMap.getScalarRangeMax();
-    
-    // Calculate the  height map elevation scaling and offset coefficients
-    float elevRange = elevationMax - elevationMin;
-    if (std::abs(elevRange) < 1e-6f) {
-        elevRange = -1.0f;
-    }
-	heightMapScale = (heightMap.getNumEntries()-1)/elevRange;
-	heightMapOffset = 0.5/heightMap.getNumEntries()-heightMapScale*elevationMin;
-    
-    // Calculate the contourline fbo scaling and offset coefficients
-    contourLineDistance = std::max(0.5f, contourLineDistance);
-	contourLineFboScale = elevationMin-elevationMax;
-	contourLineFboOffset = elevationMax;
-    contourLineFactor = contourLineFboScale/contourLineDistance;
+    // Compute elevation and contour-line transformation ranges from heightMap
+    updateColorMapRanges();
     
 	kinectROI = kinectProjector->getKinectROI();
 
@@ -189,6 +174,26 @@ void SandSurfaceRenderer::updateConversionMatrices(){
     // Get conversion matrices
     transposedKinectProjMatrix = kinectProjector->getTransposedKinectProjMatrix();
     transposedKinectWorldMatrix = kinectProjector->getTransposedKinectWorldMatrix();
+}
+
+void SandSurfaceRenderer::updateColorMapRanges(){
+    // Set elevation Min and Max
+    elevationMin = -heightMap.getScalarRangeMin();
+    elevationMax = -heightMap.getScalarRangeMax();
+
+    // Calculate the height map elevation scaling and offset coefficients
+    float elevRange = elevationMax - elevationMin;
+    if (std::abs(elevRange) < 1e-6f) {
+        elevRange = -1.0f;
+    }
+    heightMapScale = (heightMap.getNumEntries()-1)/elevRange;
+    heightMapOffset = 0.5/heightMap.getNumEntries()-heightMapScale*elevationMin;
+
+    // Calculate the contourline fbo scaling and offset coefficients
+    contourLineDistance = std::max(0.5f, contourLineDistance);
+    contourLineFboScale = elevationMin-elevationMax;
+    contourLineFboOffset = elevationMax;
+    contourLineFactor = contourLineFboScale/contourLineDistance;
 }
 
 void SandSurfaceRenderer::updateRangesAndBasePlane(){
@@ -440,8 +445,11 @@ void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
     if (e.target->is("Save")) {
         saveModal->show();
     } else if (e.target->is("Reset colors")) {
-        heightMap.loadFile(colorMapPath+colorMapFile);
-        populateColorList();
+        if (heightMap.loadFile(colorMapPath+colorMapFile)) {
+            populateColorList();
+            updateColorMapRanges();
+            updateRangesAndBasePlane();
+        }
     } else if (e.target->is("Insert new color after current color")){
         int i = heightMap.size();
         int j = heightMap.size()-1-selectedColor;
@@ -451,11 +459,15 @@ void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
         colorList->get(i)->setLabel("Height: "+ofToString(newheight));
         colorList->move(i,selectedColor+1);
         heightMap.addKey(heightMap[j].color, newheight);
+        updateColorMapRanges();
+        updateRangesAndBasePlane();
         onScrollViewEvent(ofxDatGuiScrollViewEvent(colorList, colorList->get(selectedColor+1), selectedColor+1));
     } else if (e.target->is("Remove color")){
         if (heightMap.size() > 2){
             int j = heightMap.size()-1-selectedColor;
             heightMap.removeKey(j);
+            updateColorMapRanges();
+            updateRangesAndBasePlane();
             colorList->remove(selectedColor);
             int i = selectedColor;
             if (i == heightMap.size())
@@ -519,16 +531,21 @@ void SandSurfaceRenderer::onSliderEvent(ofxDatGuiSliderEvent e){
         int i = selectedColor;
         int j = heightMap.size()-1-i;
         heightMap.setHeightKey(j, e.value);
+        updateColorMapRanges();
+        updateRangesAndBasePlane();
         colorList->get(i)->setLabel("Height: "+ofToString(e.value));
         surfaceDirty = true;
     }
 }
 
 void SandSurfaceRenderer::onDropdownEvent(ofxDatGuiDropdownEvent e){
-    colorMapFile = e.target->getLabel();
-    heightMap.loadFile(colorMapPath+e.target->getLabel());
-    populateColorList();
-    surfaceDirty = true;
+    if (heightMap.loadFile(colorMapPath+e.target->getLabel())) {
+        colorMapFile = e.target->getLabel();
+        populateColorList();
+        updateColorMapRanges();
+        updateRangesAndBasePlane();
+        surfaceDirty = true;
+    }
 }
 
 void SandSurfaceRenderer::onScrollViewEvent(ofxDatGuiScrollViewEvent e){
