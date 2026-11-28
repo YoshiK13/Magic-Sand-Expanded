@@ -2,7 +2,7 @@
 set -e
 
 # ==============================================================================
-# Linux Build Script for Magic Sand (AppImage Generator — OF 0.12.1 / Ubuntu 22.04)
+# Linux Build Script for Magic Sand (AppImage Generator - OF 0.12.1 / Ubuntu 22.04)
 # ==============================================================================
 # Features:
 # 1. Reproducible build using Docker on Ubuntu 22.04 (glibc 2.35+, GCC 11, C++17).
@@ -203,7 +203,7 @@ rm -f AppDir/usr/lib/libsystemd*        # systemd IPC communication (must match 
 # NOTE: Do NOT remove libselinux.so.1 because bundled libgio-2.0 requires it,
 # and distributions like Arch Linux / EndeavourOS do not include it by default.
 
-# --- GPU drivers (NEVER bundle — each vendor provides proprietary/Mesa drivers) ---
+# --- GPU drivers (NEVER bundle - each vendor provides proprietary/Mesa drivers) ---
 rm -f AppDir/usr/lib/libGL.so*          # OpenGL dispatch (NVIDIA/Mesa)
 rm -f AppDir/usr/lib/libGLX.so*         # GLX dispatch
 rm -f AppDir/usr/lib/libGLX_*.so*       # GLX vendor-specific (nvidia, mesa)
@@ -216,7 +216,7 @@ rm -f AppDir/usr/lib/libdrm*            # Direct Rendering Manager
 rm -f AppDir/usr/lib/libgbm*            # Generic Buffer Management
 rm -f AppDir/usr/lib/libvulkan*         # Vulkan loader
 
-# --- X11 / XCB / Wayland protocol (NEVER bundle — must match host Xorg/XWayland & drivers) ---
+# --- X11 / XCB / Wayland protocol (NEVER bundle - must match host Xorg/XWayland & drivers) ---
 rm -f AppDir/usr/lib/libX11*
 rm -f AppDir/usr/lib/libxcb*
 rm -f AppDir/usr/lib/libXext*
@@ -235,7 +235,7 @@ rm -f AppDir/usr/lib/libxshmfence*
 rm -f AppDir/usr/lib/libwayland*
 rm -f AppDir/usr/lib/libxkbcommon*
 
-# --- C++ / GCC runtime (NEVER bundle — avoids GLIBCXX mismatch with host Mesa LLVM / NVIDIA) ---
+# --- C++ / GCC runtime (NEVER bundle - avoids GLIBCXX mismatch with host Mesa LLVM / NVIDIA) ---
 rm -f AppDir/usr/lib/libstdc++.so*
 rm -f AppDir/usr/lib/libgcc_s.so*
 rm -f AppDir/usr/lib/libgomp.so*

@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <sstream>
 #include "ofMain.h"
 
@@ -109,21 +110,15 @@ void CReferenceMapHandler::PermuteMapOrder()
 		IDList.clear();
 		return;
 	}
-	ofSeedRandom();
 	IDList.resize(ReferenceMaps.size());
 
 	for (size_t i = 0; i < ReferenceMaps.size(); i++)
 	{
 		IDList[i] = static_cast<int>(i);
 	}
-	for (size_t i = 0; i < IDList.size(); i++)
-	{
-		int newID = std::min(static_cast<int>(IDList.size()) - 1, static_cast<int>(ofRandom(IDList.size())));
-
-		int t = IDList[i];
-		IDList[i] = IDList[newID];
-		IDList[newID] = t;
-	}
+	std::random_device rd;
+	std::mt19937 rng(rd());
+	std::shuffle(IDList.begin(), IDList.end(), rng);
 }
 
 bool CReferenceMapHandler::WriteToFile()
@@ -141,7 +136,8 @@ bool CReferenceMapHandler::WriteToFile()
 
 	auto mapsNode = root.appendChild("maps");
 
-	for (int i = 0; i < ReferenceMaps.size(); i++)
+	const size_t count = std::min(ReferenceMaps.size(), ReferenceNames.size());
+	for (size_t i = 0; i < count; i++)
 	{
 		auto mapNode = mapsNode.appendChild("map");
 		mapNode.setAttribute("id", ofToString(i));
@@ -183,6 +179,11 @@ bool CReferenceMapHandler::ReadFromFile()
 	ActualMap = DefaultMap;
 
 	auto mapsNode = root.getChild("maps");
+	if (!mapsNode)
+	{
+		std::cout << "Invalid MapReferenceSettings XML (missing maps) in " << refName << std::endl;
+		return false;
+	}
 	for (auto& mapNode : mapsNode.getChildren("map"))
 	{
 		std::string rn = mapNode.getChild("MapName").getValue();
