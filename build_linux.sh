@@ -81,7 +81,8 @@ RUN apt-get remove -y libunwind-14 || true && \
 
 WORKDIR /opt/of/libs/openFrameworksCompiled/project
 ENV OF_ROOT=/opt/of
-RUN make -j$(nproc)
+RUN python3 -c "import pathlib; [p.write_text(p.read_text(encoding='utf-8').replace('\U0001f4be ','').replace('\U0001f4bf ','').replace('\U0001f517 ','').replace('\U0001f4be','').replace('\U0001f4bf','').replace('\U0001f517',''), encoding='utf-8') for p in pathlib.Path('/opt/of/libs/openFrameworksCompiled/project/makefileCommon').glob('*.mk')]" && \
+    make -j$(nproc)
 
 # Download required addons for Magic Sand (latest master branches compatible with OF 0.12 / OpenCV 4)
 WORKDIR /opt/of/addons
@@ -130,6 +131,21 @@ rm -rf obj
 if [ -f /workspace/patches/patch_addons_of012.sh ]; then
     bash /workspace/patches/patch_addons_of012.sh /opt/of/addons
 fi
+
+# Strip decorative emojis from openFrameworks 0.12.1 Makefile output in existing container images
+python3 - << 'PYEOF'
+import pathlib
+mk_dir = pathlib.Path('/opt/of/libs/openFrameworksCompiled/project/makefileCommon')
+tokens = ('\U0001f4be ', '\U0001f4bf ', '\U0001f517 ', '\U0001f4be', '\U0001f4bf', '\U0001f517')
+if mk_dir.is_dir():
+    for mk in mk_dir.glob('*.mk'):
+        text = mk.read_text(encoding='utf-8', errors='replace')
+        updated = text
+        for tok in tokens:
+            updated = updated.replace(tok, '')
+        if updated != text:
+            mk.write_text(updated, encoding='utf-8')
+PYEOF
 
 echo "Compiling Magic-Sand..."
 make APPNAME=Magic-Sand -j$(nproc)
