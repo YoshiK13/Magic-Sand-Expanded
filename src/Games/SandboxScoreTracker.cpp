@@ -21,8 +21,10 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "SandboxScoreTracker.h"
 
+#include <algorithm>
 #include <iostream>
 #include <fstream>
+#include <numeric>
 #include <sstream>
 #include <time.h>
 #include "ofMain.h"
@@ -151,13 +153,42 @@ bool CSandboxScoreTracker::LoadScoresXML(std::string &fname)
 
 	for (auto& scoreNode : scoresNode.getChildren("score"))
 	{
-		int tsc = scoreNode.getChild("value").getIntValue();
+		auto valueNode = scoreNode.getChild("value");
+		if (!valueNode)
+		{
+			continue;
+		}
+		int tsc = valueNode.getIntValue();
 		std::string tI = scoreNode.getChild("image").getValue();
 		std::string tD = scoreNode.getChild("date").getValue();
 
 		scores.push_back(tsc);
 		scoreImages.push_back(tI);
 		scoreDates.push_back(tD);
+	}
+
+	if (scores.size() > 1)
+	{
+		std::vector<size_t> order(scores.size());
+		std::iota(order.begin(), order.end(), 0);
+		std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+			return scores[a] > scores[b];
+		});
+		std::vector<int> sortedScores;
+		std::vector<std::string> sortedImages;
+		std::vector<std::string> sortedDates;
+		sortedScores.reserve(scores.size());
+		sortedImages.reserve(scoreImages.size());
+		sortedDates.reserve(scoreDates.size());
+		for (size_t idx : order)
+		{
+			sortedScores.push_back(scores[idx]);
+			sortedImages.push_back(std::move(scoreImages[idx]));
+			sortedDates.push_back(std::move(scoreDates[idx]));
+		}
+		scores = std::move(sortedScores);
+		scoreImages = std::move(sortedImages);
+		scoreDates = std::move(sortedDates);
 	}
 
 	return true;

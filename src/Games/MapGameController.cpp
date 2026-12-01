@@ -774,16 +774,8 @@ ofRectangle CMapGameController::getKinectROI()
 void CMapGameController::setDebug(bool flag)
 {
 	debugOn = flag;
-
-	if (flag)
-	{
-		std::string BaseDir = "data/mapGame/DebugFiles/";
-        // TODO: Find a way to create folder both on Win/Mac
-        //		mkdir(BaseDir.c_str());
-
-		// By default the application looks in data
-		debugBaseDir = "mapGame/DebugFiles/";
-	}
+	// By default the application looks in data
+	debugBaseDir = "mapGame/DebugFiles/";
 }
 
 bool CMapGameController::GetActualBinaryLandImage()

@@ -26,6 +26,9 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "KinectProjectorCalibration.h"
 #include "Utils.h"
+#include <cmath>
+#include <locale>
+#include <sstream>
 
 ofxKinectProjectorToolkit::ofxKinectProjectorToolkit(ofVec2f sprojRes, ofVec2f skinectRes) {
 	projRes = sprojRes;
@@ -103,24 +106,64 @@ vector<double> ofxKinectProjectorToolkit::getCalibration()
 
 bool ofxKinectProjectorToolkit::loadCalibration(string path){
     ofXml xml;
-    if (!xml.load(path))
+    if (!xml.load(path)) {
+        ofLogWarning("ofxKinectProjectorToolkit") << "Could not load calibration XML: " << ofToDataPath(path, true);
         return false;
-    auto root = xml.getChild("CALIBRATION");
-    if (!root)
-        return false;
-    auto resNode = root.getChild("RESOLUTIONS");
-    if (!resNode)
-        return false;
-    ofVec2f sprojRes = ofFromString<ofVec2f>(resNode.getChild("PROJECTOR").getValue());
-    ofVec2f skinectRes = ofFromString<ofVec2f>(resNode.getChild("KINECT").getValue());
-    if (sprojRes!=projRes || skinectRes!=kinectRes)
-        return false;
-    auto coeffNode = root.getChild("COEFFICIENTS");
-    if (!coeffNode)
-        return false;
-    for (int i=0; i<11; i++) {
-        x[i] = coeffNode.getChild("COEFF"+ofToString(i)).getDoubleValue();
     }
+    auto root = xml.getChild("CALIBRATION");
+    if (!root) {
+        ofLogWarning("ofxKinectProjectorToolkit") << "Missing CALIBRATION root element in " << path;
+        return false;
+    }
+    auto resNode = root.getChild("RESOLUTIONS");
+    if (!resNode) {
+        ofLogWarning("ofxKinectProjectorToolkit") << "Missing RESOLUTIONS element in " << path;
+        return false;
+    }
+    auto projNode = resNode.getChild("PROJECTOR");
+    auto kinectNode = resNode.getChild("KINECT");
+    ofVec2f sprojRes;
+    ofVec2f skinectRes;
+    if (!projNode || !kinectNode ||
+        !ofxCSG::parseVec2(projNode.getValue(), sprojRes) ||
+        !ofxCSG::parseVec2(kinectNode.getValue(), skinectRes)) {
+        ofLogWarning("ofxKinectProjectorToolkit") << "Invalid RESOLUTIONS values in " << path;
+        return false;
+    }
+    if (sprojRes != projRes || skinectRes != kinectRes) {
+        ofLogWarning("ofxKinectProjectorToolkit")
+            << "Calibration resolution mismatch in " << path
+            << " (saved projector=" << sprojRes << ", kinect=" << skinectRes
+            << "; current projector=" << projRes << ", kinect=" << kinectRes << ")";
+        return false;
+    }
+    auto coeffNode = root.getChild("COEFFICIENTS");
+    if (!coeffNode) {
+        ofLogWarning("ofxKinectProjectorToolkit") << "Missing COEFFICIENTS element in " << path;
+        return false;
+    }
+    std::array<double, 11> loadedCoeffs{};
+    for (int i = 0; i < 11; i++) {
+        auto cNode = coeffNode.getChild("COEFF" + ofToString(i));
+        if (!cNode) {
+            ofLogWarning("ofxKinectProjectorToolkit") << "Missing COEFF" << i << " in " << path;
+            return false;
+        }
+        std::istringstream ss(cNode.getValue());
+        ss.imbue(std::locale::classic());
+        double val = 0.0;
+        if (!(ss >> val) || !std::isfinite(val)) {
+            ofLogWarning("ofxKinectProjectorToolkit") << "Invalid COEFF" << i << " value in " << path;
+            return false;
+        }
+        ss >> std::ws;
+        if (!ss.eof()) {
+            ofLogWarning("ofxKinectProjectorToolkit") << "Trailing characters in COEFF" << i << " in " << path;
+            return false;
+        }
+        loadedCoeffs[i] = val;
+    }
+    x = loadedCoeffs;
     projMatrice = ofMatrix4x4(x[0], x[1], x[2], x[3],
                               x[4], x[5], x[6], x[7],
                               x[8], x[9], x[10], 1,
@@ -134,11 +177,11 @@ bool ofxKinectProjectorToolkit::saveCalibration(string path){
     ofXml xml;
     auto root = xml.appendChild("CALIBRATION");
     auto resNode = root.appendChild("RESOLUTIONS");
-    resNode.appendChild("PROJECTOR").set(ofToString(projRes));
-    resNode.appendChild("KINECT").set(ofToString(kinectRes));
+    resNode.appendChild("PROJECTOR").set(ofxCSG::formatVec2(projRes));
+    resNode.appendChild("KINECT").set(ofxCSG::formatVec2(kinectRes));
     auto coeffNode = root.appendChild("COEFFICIENTS");
-    for (int i=0; i<11; i++) {
-        coeffNode.appendChild("COEFF"+ofToString(i)).set(x[i]);
+    for (int i = 0; i < 11; i++) {
+        coeffNode.appendChild("COEFF" + ofToString(i)).set(ofxCSG::formatDouble(x[i], 15));
     }
     bool ok = xml.save(path);
     if (!ok) {

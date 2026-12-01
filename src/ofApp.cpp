@@ -128,6 +128,10 @@ void ofApp::drawProjWindow(ofEventArgs &args)
 
 void ofApp::keyPressed(int key) 
 {
+	if (ofxModal::visible())
+	{
+		return;
+	}
 	if (key == 'c')
 	{
 		kinectProjector->SaveKinectColorImage();
@@ -233,13 +237,19 @@ void ofApp::mouseMoved(int x, int y) {
 }
 
 void ofApp::mouseDragged(int x, int y, int button) {
-
+	if (ofxModal::visible()) {
+		return;
+	}
 	// We assume that we only use this during ROI annotation
 	kinectProjector->mouseDragged(x - mainWindowROI.x, y - mainWindowROI.y, button);
 }
 
 void ofApp::mousePressed(int x, int y, int button) 
 {
+	if (ofxModal::visible())
+	{
+		return;
+	}
 	if (mainWindowROI.inside((float)x, (float)y))
 	{
 		kinectProjector->mousePressed(x-mainWindowROI.x, y-mainWindowROI.y, button);
@@ -247,6 +257,9 @@ void ofApp::mousePressed(int x, int y, int button)
 }
 
 void ofApp::mouseReleased(int x, int y, int button) {
+	if (ofxModal::visible()) {
+		return;
+	}
 	// We assume that we only use this during ROI annotation
 	kinectProjector->mouseReleased(x - mainWindowROI.x, y - mainWindowROI.y, button);
 

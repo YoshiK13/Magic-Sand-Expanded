@@ -257,6 +257,8 @@ private:
     void updateMaxOffset();
     void updateBasePlane();
     void askToFlattenSand();
+    void showAlertModal(const std::string& title, const std::string& message);
+    void restoreGrabberMaxOffset();
 
     void drawChessboard(int x, int y, int chessboardSize);
     void drawArrow(ofVec2f projectedPoint, ofVec2f v1);
@@ -264,6 +266,7 @@ private:
     void saveCalibrationAndSettings();
     bool loadSettings();
     bool saveSettings();
+    void applyLoadedSettings();
     
 	void ProcessChessBoardInput(ofxCvGrayscaleImage& image);
 	void CheckAndNormalizeKinectROI();
@@ -383,6 +386,7 @@ private:
 	bool displayGui;
     shared_ptr<ofxModalConfirm>   confirmModal;
     shared_ptr<ofxModalAlert>   calibModal;
+    shared_ptr<ofxModalAlert>   alertModal;
     shared_ptr<ofxModalThemeProjKinect>   modalTheme;
     ofxDatGui* gui;
 	ofxDatGui* StatusGUI;

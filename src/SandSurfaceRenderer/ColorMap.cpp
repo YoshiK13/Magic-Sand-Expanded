@@ -150,36 +150,39 @@ int ColorMap::size() const
 }
 
 bool ColorMap::loadFile(string filename) {
-    heightMapKeys.clear();
+    std::vector<HeightMapKey> loadedKeys;
     ofxXmlSettings settings;
     if(settings.loadFile(filename)){
-        settings.pushTag("keys");
+        if (!settings.pushTag("keys")) {
+            ofLogError("ColorMap") << "Missing <keys> tag in colormap file: " << filename;
+            return false;
+        }
         int numberOfSavedPoints = settings.getNumTags("key");
         for(int i = 0; i < numberOfSavedPoints; i++){
             settings.pushTag("key", i);
             
-            ofPoint p;
             float h = static_cast<float>(settings.getValue("height", 0.0));
             unsigned char r = static_cast<unsigned char>(ofClamp(settings.getValue("color-r", 0), 0, 255));
             unsigned char g = static_cast<unsigned char>(ofClamp(settings.getValue("color-g", 0), 0, 255));
             unsigned char b = static_cast<unsigned char>(ofClamp(settings.getValue("color-b", 0), 0, 255));
             ofColor c = ofColor(r, g, b);
-            heightMapKeys.push_back(HeightMapKey(h, c));
+            loadedKeys.push_back(HeightMapKey(h, c));
             settings.popTag();
         }
         
         settings.popTag(); //pop position
     }
     else{
-        ofLogError("HightMapKey file did not load!");
+        ofLogError("ColorMap") << "HeightMapKey file did not load: " << filename;
         return false;
     }
 
-    if (heightMapKeys.size() < 2) {
+    if (loadedKeys.size() < 2) {
         ofLogError("ColorMap") << "Insufficient keys (<2) in colormap file: " << filename;
         return false;
     }
 
+    heightMapKeys = std::move(loadedKeys);
     std::sort(heightMapKeys.begin(), heightMapKeys.end());
     min = heightMapKeys.front().height;
     max = heightMapKeys.back().height;

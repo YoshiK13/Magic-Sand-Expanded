@@ -91,24 +91,31 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
     for(int i = 0; i < dir.size(); i++){
         colorMapFilesList.push_back(dir.getName(i));
     }
+    std::sort(colorMapFilesList.begin(), colorMapFilesList.end());
     
-    bool heighMapFileLoaded = true;
+    bool heighMapFileLoaded = false;
     
-    if (settingsLoaded)
+    if (settingsLoaded && !colorMapFile.empty())
         heighMapFileLoaded = heightMap.loadFile(colorMapPath+colorMapFile);
     
-    if (!(settingsLoaded && heighMapFileLoaded) && dir.size() > 0)
+    if (!heighMapFileLoaded && !colorMapFilesList.empty())
     {
         heighMapFileLoaded = heightMap.loadFile(colorMapPath+colorMapFilesList[0]);
-        colorMapFile = colorMapFilesList[0];
-        saveSettings();
-        settingsLoaded = true;
+        if (heighMapFileLoaded) {
+            colorMapFile = colorMapFilesList[0];
+            saveSettings();
+            settingsLoaded = true;
+        }
     }
     
     if (!heighMapFileLoaded)
     {
         heightMap.createFile(colorMapPath+"HeightColorMap.xml");
         colorMapFile = "HeightColorMap.xml";
+        if (std::find(colorMapFilesList.begin(), colorMapFilesList.end(), colorMapFile) == colorMapFilesList.end()) {
+            colorMapFilesList.push_back(colorMapFile);
+            std::sort(colorMapFilesList.begin(), colorMapFilesList.end());
+        }
         saveSettings();
         settingsLoaded = true;
     }
@@ -218,19 +225,23 @@ void SandSurfaceRenderer::setupMesh(){
   //  ofVec2f kinectRes = kinectProjector->getKinectRes();
 	ofLogVerbose("SandSurfaceRenderer") << "setupMesh. KinectROI: " << kinectROI;
 
-    meshwidth = kinectROI.width;
-    meshheight = kinectROI.height;
+    meshwidth = static_cast<int>(kinectROI.width);
+    meshheight = static_cast<int>(kinectROI.height);
     mesh.clear();
+    if (meshwidth < 2 || meshheight < 2) {
+        surfaceDirty = true;
+        return;
+    }
 
-	for (unsigned int y = 0; y < meshheight; y++)
-        for(unsigned int x=0;x<meshwidth;x++)
+	for (int y = 0; y < meshheight; y++)
+        for(int x=0;x<meshwidth;x++)
         {
             ofPoint pt = ofPoint(x+kinectROI.x,y+kinectROI.y,0.0f)-ofPoint(0.5,0.5,0); // We move of a half pixel to center the color pixel (more beautiful)
             mesh.addVertex(pt); // make a new vertex
             mesh.addTexCoord(ofVec2f(pt.x, pt.y));
         }
-    for(unsigned int y=0;y<meshheight-1;y++)
-        for(unsigned int x=0;x<meshwidth-1;x++)
+    for(int y=0;y<meshheight-1;y++)
+        for(int x=0;x<meshwidth-1;x++)
         {
             mesh.addIndex(x+y*meshwidth);         // 0
             mesh.addIndex((x+1)+y*meshwidth);     // 1
@@ -243,17 +254,33 @@ void SandSurfaceRenderer::setupMesh(){
     surfaceDirty = true;
 }
 
+static bool matricesEqual(const ofMatrix4x4& a, const ofMatrix4x4& b) {
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            if (a(r, c) != b(r, c)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void SandSurfaceRenderer::update(){
     // Update Renderer state if needed
 	if (kinectProjector->getKinectROI() != kinectROI) {
 		setupMesh();
         surfaceDirty = true;
     }
-    if (kinectProjector->isBasePlaneUpdated()) {
+    if (kinectProjector->isBasePlaneUpdated() ||
+        kinectProjector->getBasePlaneEq() != basePlaneEq ||
+        kinectProjector->getBasePlaneOffset() != basePlaneOffset ||
+        kinectProjector->getBasePlaneNormal() != basePlaneNormal) {
         updateRangesAndBasePlane();
         surfaceDirty = true;
     }
-    if (kinectProjector->isCalibrationUpdated()) {
+    if (kinectProjector->isCalibrationUpdated() ||
+        !matricesEqual(kinectProjector->getTransposedKinectProjMatrix(), transposedKinectProjMatrix) ||
+        !matricesEqual(kinectProjector->getTransposedKinectWorldMatrix(), transposedKinectWorldMatrix)) {
         updateConversionMatrices();
         surfaceDirty = true;
     }
@@ -270,7 +297,7 @@ void SandSurfaceRenderer::update(){
     }
     
     // GUI
-	if (displayGui) {
+	if (displayGui && !ofxModal::visible()) {
 		gui->update();
 		gui2->update();
         if (editColorMap){
@@ -453,7 +480,7 @@ void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
     } else if (e.target->is("Insert new color after current color")){
         int i = heightMap.size();
         int j = heightMap.size()-1-selectedColor;
-        float newheight = (j > 0) ? (heightMap[j-1].height+heightMap[j].height)/2 : heightMap[j].height+1;
+        float newheight = (j > 0) ? (heightMap[j-1].height+heightMap[j].height)/2 : heightMap[j].height-1;
         colorList->add("color");
         updateColorListColor(i, j);
         colorList->get(i)->setLabel("Height: "+ofToString(newheight));
@@ -544,6 +571,7 @@ void SandSurfaceRenderer::onDropdownEvent(ofxDatGuiDropdownEvent e){
         populateColorList();
         updateColorMapRanges();
         updateRangesAndBasePlane();
+        saveSettings();
         surfaceDirty = true;
     }
 }
@@ -584,15 +612,26 @@ void SandSurfaceRenderer::onSaveModalEvent(ofxModalEvent e){
             return;
         }
         const std::size_t last = filen.find_last_not_of(" \t\r\n");
-        filen = filen.substr(first, last - first + 1);
-        if (filen.size() < 4 || filen.substr(filen.size() - 4) != ".xml") {
+        filen = ofFilePath::getFileName(filen.substr(first, last - first + 1));
+        if (filen.empty() || filen[0] == '.') {
+            ofLogWarning("SandSurfaceRenderer") << "onSaveModalEvent(): invalid colormap filename ignored";
+            return;
+        }
+        if (filen.size() < 4 || ofToLower(filen.substr(filen.size() - 4)) != ".xml") {
             filen += ".xml";
         }
         if (heightMap.saveFile(colorMapPath + filen)) {
+            colorMapFile = filen;
             if (std::find(colorMapFilesList.begin(), colorMapFilesList.end(), filen) == colorMapFilesList.end()) {
                 colorMapFilesList.push_back(filen);
+                std::sort(colorMapFilesList.begin(), colorMapFilesList.end());
                 gui2->getDropdown("Load Color Map")->setOptions(colorMapFilesList);
             }
+            auto it = std::find(colorMapFilesList.begin(), colorMapFilesList.end(), colorMapFile);
+            if (it != colorMapFilesList.end()) {
+                gui2->getDropdown("Load Color Map")->select(static_cast<int>(it - colorMapFilesList.begin()));
+            }
+            saveSettings();
             ofLogVerbose("SandSurfaceRenderer") << "save confirm button pressed, filename: " << filen;
         } else {
             ofLogError("SandSurfaceRenderer") << "Failed to save colormap file: " << colorMapPath + filen;
@@ -612,14 +651,23 @@ bool SandSurfaceRenderer::loadSettings(){
     auto root = xml.getChild("SURFACERENDERERSETTINGS");
     if (!root)
         return false;
-    colorMapFile = root.getChild("colorMapFile").getValue();
-    drawContourLines = root.getChild("drawContourLines").getBoolValue();
-    contourLineDistance = root.getChild("contourLineDistance").getFloatValue();
-    if (contourLineDistance < 0.5f) {
+    auto cmNode = root.getChild("colorMapFile");
+    if (cmNode && !cmNode.getValue().empty()) {
+        colorMapFile = ofFilePath::getFileName(cmNode.getValue());
+    }
+    auto contourNode = root.getChild("drawContourLines");
+    if (contourNode) {
+        drawContourLines = contourNode.getBoolValue();
+    }
+    auto distNode = root.getChild("contourLineDistance");
+    if (distNode) {
+        contourLineDistance = distNode.getFloatValue();
+    }
+    if (!std::isfinite(contourLineDistance) || contourLineDistance < 0.5f) {
         contourLineDistance = 10.0f;
     }
     
-    return true;
+    return !colorMapFile.empty();
 }
 
 bool SandSurfaceRenderer::saveSettings(){
@@ -630,7 +678,7 @@ bool SandSurfaceRenderer::saveSettings(){
     auto root = xml.appendChild("SURFACERENDERERSETTINGS");
     root.appendChild("colorMapFile").set(colorMapFile);
     root.appendChild("drawContourLines").set(drawContourLines);
-    root.appendChild("contourLineDistance").set(contourLineDistance);
+    root.appendChild("contourLineDistance").set(formatFloat(contourLineDistance));
     bool ok = xml.save(settingsFile);
     if (!ok) {
         ofLogError("SandSurfaceRenderer") << "Failed to save settings to " << ofToDataPath(settingsFile, true);

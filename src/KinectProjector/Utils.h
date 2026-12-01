@@ -29,6 +29,12 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "ofMain.h"
 #include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <locale>
+#include <sstream>
+#include <string>
+#include <vector>
 
 namespace ofxCSG
 {
@@ -45,6 +51,141 @@ namespace ofxCSG
 		{
 			ofDirectory::createDirectory(dir, false, true);
 		}
+	}
+
+	inline bool parseFloatList(const std::string& text, std::vector<float>& out)
+	{
+		out.clear();
+		std::string normalized = text;
+		for (char& ch : normalized)
+		{
+			if (ch == ',' || ch == ';')
+			{
+				ch = ' ';
+			}
+		}
+		std::istringstream ss(normalized);
+		ss.imbue(std::locale::classic());
+		float val = 0.0f;
+		while (ss >> val)
+		{
+			if (!std::isfinite(val))
+			{
+				out.clear();
+				return false;
+			}
+			out.push_back(val);
+		}
+		ss >> std::ws;
+		if (!ss.eof())
+		{
+			out.clear();
+			return false;
+		}
+		return !out.empty();
+	}
+
+	inline bool parseVec2(const std::string& text, ofVec2f& out)
+	{
+		std::vector<float> vals;
+		if (!parseFloatList(text, vals) || vals.size() != 2)
+		{
+			return false;
+		}
+		out.set(vals[0], vals[1]);
+		return true;
+	}
+
+	inline bool parseVec3(const std::string& text, ofVec3f& out)
+	{
+		std::vector<float> vals;
+		if (!parseFloatList(text, vals) || vals.size() != 3)
+		{
+			return false;
+		}
+		out.set(vals[0], vals[1], vals[2]);
+		return true;
+	}
+
+	inline bool parseVec4(const std::string& text, ofVec4f& out)
+	{
+		std::vector<float> vals;
+		if (!parseFloatList(text, vals) || vals.size() != 4)
+		{
+			return false;
+		}
+		out.set(vals[0], vals[1], vals[2], vals[3]);
+		return true;
+	}
+
+	// Parses both 4-value (x, y, w, h) and legacy 5-value (x, y, z, w, h) ofRectangle strings.
+	// openFrameworks 0.12.1's operator>> expects 5 fields while operator<< writes 4, corrupting width/height.
+	inline bool parseRectangle(const std::string& text, ofRectangle& out)
+	{
+		std::vector<float> vals;
+		if (!parseFloatList(text, vals))
+		{
+			return false;
+		}
+		if (vals.size() == 4)
+		{
+			out = ofRectangle(vals[0], vals[1], vals[2], vals[3]);
+			return true;
+		}
+		if (vals.size() == 5)
+		{
+			out = ofRectangle(vals[0], vals[1], vals[3], vals[4]);
+			return true;
+		}
+		return false;
+	}
+
+	inline std::string formatDouble(double value, int precision = 15)
+	{
+		std::ostringstream ss;
+		ss.imbue(std::locale::classic());
+		ss << std::setprecision(precision) << value;
+		return ss.str();
+	}
+
+	inline std::string formatFloat(float value, int precision = 9)
+	{
+		std::ostringstream ss;
+		ss.imbue(std::locale::classic());
+		ss << std::setprecision(precision) << value;
+		return ss.str();
+	}
+
+	inline std::string formatVec2(const ofVec2f& v, int precision = 9)
+	{
+		std::ostringstream ss;
+		ss.imbue(std::locale::classic());
+		ss << std::setprecision(precision) << v.x << ", " << v.y;
+		return ss.str();
+	}
+
+	inline std::string formatVec3(const ofVec3f& v, int precision = 9)
+	{
+		std::ostringstream ss;
+		ss.imbue(std::locale::classic());
+		ss << std::setprecision(precision) << v.x << ", " << v.y << ", " << v.z;
+		return ss.str();
+	}
+
+	inline std::string formatVec4(const ofVec4f& v, int precision = 9)
+	{
+		std::ostringstream ss;
+		ss.imbue(std::locale::classic());
+		ss << std::setprecision(precision) << v.x << ", " << v.y << ", " << v.z << ", " << v.w;
+		return ss.str();
+	}
+
+	inline std::string formatRectangle(const ofRectangle& r, int precision = 9)
+	{
+		std::ostringstream ss;
+		ss.imbue(std::locale::classic());
+		ss << std::setprecision(precision) << r.x << ", " << r.y << ", " << r.width << ", " << r.height;
+		return ss.str();
 	}
 	
 	enum Classification
@@ -169,8 +310,12 @@ namespace ofxCSG
 	}
     
     inline ofVec4f getPlaneEquation(ofVec3f basePlanePos, ofVec3f basePlaneNormal){
-        ofVec4f basePlaneEq = basePlaneNormal/basePlaneNormal.length(); // Normalized plane normal vector
-        basePlaneEq.w=-basePlaneNormal.dot(basePlanePos);
+        float len = basePlaneNormal.length();
+        if (len < EPSILON) {
+            return ofVec4f(0.0f, 0.0f, 1.0f, -basePlanePos.z);
+        }
+        ofVec3f unitNormal = basePlaneNormal / len; // Normalized plane normal vector
+        ofVec4f basePlaneEq(unitNormal.x, unitNormal.y, unitNormal.z, -unitNormal.dot(basePlanePos));
         return basePlaneEq;
     }
 	
