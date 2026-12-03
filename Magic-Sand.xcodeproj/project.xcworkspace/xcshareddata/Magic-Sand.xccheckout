@@ -13,9 +13,9 @@
 		<key>05BCDD56-EA5A-4E1E-B1EA-14C3B5181D75</key>
 		<string>https://github.com/thomwolf/Magic-Sand.git</string>
 		<key>7EFE8403-65B9-45EF-8B7B-D98AF55EE134</key>
-		<string>https://github.com/thomwolf/ofxCv.git</string>
+		<string>https://github.com/kylemcdonald/ofxCv.git</string>
 		<key>AA9E58B6-9A3B-4F76-9267-5B08B309207F</key>
-		<string>https://github.com/thomwolf/ofxModal.git</string>
+		<string>https://github.com/braitsch/ofxModal.git</string>
 		<key>F1FDEB00-767C-417B-9D5B-1ECD8521219C</key>
 		<string>https://github.com/thomwolf/ofxDatGui.git</string>
 	</dict>

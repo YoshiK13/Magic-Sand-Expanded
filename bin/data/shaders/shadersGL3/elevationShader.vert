@@ -37,8 +37,7 @@ in vec4 normal;
 in vec2 texcoord;
 // this is the end of the default functionality
 
-// this is something we're creating for this shader
-out vec2 varyingtexcoord;
+// outputs to fragment shader
 out float depthfrag;
 
 uniform sampler2DRect tex0; // Sampler for the depth image-space elevation texture
@@ -53,7 +52,7 @@ void main()
 {
     // copy position so we can work with it.
     vec4 pos = position;
-    varyingtexcoord = pos.xy;//texcoord;
+    vec2 varyingtexcoord = pos.xy;//texcoord;
     
     /* Set the vertex' depth image-space z coordinate from the texture: */
     vec4 texel0 = texture(tex0, varyingtexcoord);

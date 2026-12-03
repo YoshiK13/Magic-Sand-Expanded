@@ -39,6 +39,7 @@ public:
 
 	void draw();
 	void drawProjWindow(ofEventArgs& args);
+	void onProjKeyPressed(ofKeyEventArgs& args);
 	void exit();
 
 	void keyPressed(int key);
@@ -63,5 +64,6 @@ private:
 
 	// Main window ROI 
 	ofRectangle mainWindowROI;
+	ofVec2f initialProjRes;
 	GLsync fboSyncFence = nullptr;
 };

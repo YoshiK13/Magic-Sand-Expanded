@@ -47,6 +47,7 @@ class Vehicle{
 
 public:
     Vehicle(std::shared_ptr<KinectProjector> const& k, ofPoint slocation, ofRectangle sborders, bool sliveInWater, ofVec2f motherLocation);
+    virtual ~Vehicle() = default;
     
     // Virtual functions
     virtual void setup() = 0;
@@ -65,7 +66,8 @@ public:
 	{
 		return size;
 	}
-	void setSizeAndSpeed(double sz);
+	virtual void setSizeAndSpeed(double sz);
+	void setBorders(const ofRectangle& sborders);
 
 
     const ofPoint& getVelocity() const {
@@ -78,6 +80,10 @@ public:
     
     const bool foundMother() const {
         return mother;
+    }
+
+    void resetMother() {
+        mother = false;
     }
     
     void setMotherLocation(ofVec2f loc){
@@ -167,15 +173,12 @@ public:
 	void applyBehaviours(bool seekMother, std::vector<Fish>& vehicles, std::vector<DangerousBOID>& dangers);
     void draw();
     
-	void setSizeAndSpeed(double sz);
+	void setSizeAndSpeed(double sz) override;
 
 private:
-
-	ofPoint separateEffect(std::vector<Fish>& vehicles);
-	ofPoint alignEffect(std::vector<Fish>& vehicles);
-	ofPoint cohesionEffect(std::vector<Fish>& vehicles);
+	void computeFlockingForces(std::vector<Fish>& vehicles);
 		
-    ofPoint wanderEffect();
+    ofPoint wanderEffect() override;
 	ofPoint fleeEffect(std::vector<DangerousBOID>& dangers);
 
 	bool isOldest;
@@ -205,9 +208,9 @@ private:
 
 	ofVec2f huntF;
 
-	ofPoint wanderEffect();
+	ofPoint wanderEffect() override;
 	ofPoint huntEffect(std::vector<Fish>& vehicles);
-	void setSizeAndSpeed(double sz);
+	void setSizeAndSpeed(double sz) override;
 	ofPoint locateDensestFishPopulation(std::vector<Fish>& vehicles);
 	void reSpawn(std::vector<Fish>& vehicles);
 };

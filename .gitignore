@@ -27,7 +27,6 @@ bin/*
 !bin/data/
 bin/data/**/[Dd]ebug[Ff]iles/*
 !bin/data/**/[Dd]ebug[Ff]iles/.gitkeep
-bin/data/settings/*.xml
 **.DS_Store
 **scores.xml
 bin/data/mapGame/Scores/*.png

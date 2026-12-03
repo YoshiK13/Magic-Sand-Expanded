@@ -44,6 +44,9 @@ selectedColor(0){
 
 SandSurfaceRenderer::~SandSurfaceRenderer(){
     ofRemoveListener(ofEvents().exit, this, &SandSurfaceRenderer::exit);
+    if (saveModal) {
+        saveModal->removeListener();
+    }
     delete gui;
     delete gui2;
     delete gui3;
@@ -62,8 +65,8 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
 	contourLineDistance = 10.0; // Elevation distance between adjacent topographic contour lines in millimiters
     
     // Initialize the fbos and images
-    projResX = std::max(1, projWindow->getWidth());
-    projResY = std::max(1, projWindow->getHeight());
+    projResX = projWindow ? std::max(1, projWindow->getWidth()) : 800;
+    projResY = projWindow ? std::max(1, projWindow->getHeight()) : 600;
     if (ofIsGLProgrammableRenderer()) {
         contourLineFramebufferObject.allocate(projResX+1, projResY+1, GL_R16F);
     }
@@ -194,7 +197,7 @@ void SandSurfaceRenderer::updateColorMapRanges(){
         elevRange = -1.0f;
     }
     heightMapScale = (heightMap.getNumEntries()-1)/elevRange;
-    heightMapOffset = 0.5/heightMap.getNumEntries()-heightMapScale*elevationMin;
+    heightMapOffset = 0.5f - heightMapScale*elevationMin;
 
     // Calculate the contourline fbo scaling and offset coefficients
     contourLineDistance = std::max(0.5f, contourLineDistance);
@@ -298,12 +301,20 @@ void SandSurfaceRenderer::update(){
     
     // GUI
 	if (displayGui && !ofxModal::visible()) {
-		gui->update();
-		gui2->update();
-        if (editColorMap){
-            gui3->update();
-            colorList->update();
-        }
+		auto* cmDropdown = gui2 ? gui2->getDropdown("Load Color Map") : nullptr;
+		const bool dropdownExpanded = (cmDropdown && cmDropdown->getIsExpanded());
+		if (gui2) {
+			gui2->update();
+		}
+		if (!dropdownExpanded) {
+			if (gui) {
+				gui->update();
+			}
+			if (editColorMap) {
+				if (gui3) gui3->update();
+				if (colorList) colorList->update();
+			}
+		}
 	}
 }
 
@@ -324,12 +335,12 @@ void SandSurfaceRenderer::drawMainWindow(float x, float y, float width, float he
     
     if (displayGui) {
         heightMap.getTexture().draw(gui2->getPosition().x, gui2->getPosition().y+gui2->getHeight(), gui2->getWidth(), 30);
-		gui->draw();
-		gui2->draw();
         if (editColorMap){
             gui3->draw();
             colorList->draw();
         }
+		gui->draw();
+		gui2->draw();
 	}
 }
 
@@ -458,14 +469,7 @@ void SandSurfaceRenderer::populateColorList(){
         colorList->get(i)->setLabel("Height: "+ofToString(heightMap[j].height));
     }
     //Initiate color controls
-    selectedColor = 0;
-    int j = heightMap.size()-1;
-    gui3->getColorPicker("ColorPicker")->setColor(heightMap[j].color);
-    undoColor = heightMap[j].color;
-    gui3->getSlider("Height")->setValue(heightMap[j].height);
-    gui3->getSlider("Height")->setMax(heightMap[j].height+100);
-    gui3->getSlider("Height")->setMin(heightMap[j-1].height);
-    colorList->get(0)->setLabelAlignment(ofxDatGuiAlignment::CENTER);
+    selectColorListItem(0, false);
 }
 
 void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
@@ -480,6 +484,9 @@ void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
     } else if (e.target->is("Insert new color after current color")){
         int i = heightMap.size();
         int j = heightMap.size()-1-selectedColor;
+        if (j < 0 || j >= heightMap.size()) {
+            return;
+        }
         float newheight = (j > 0) ? (heightMap[j-1].height+heightMap[j].height)/2 : heightMap[j].height-1;
         colorList->add("color");
         updateColorListColor(i, j);
@@ -488,44 +495,45 @@ void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
         heightMap.addKey(heightMap[j].color, newheight);
         updateColorMapRanges();
         updateRangesAndBasePlane();
-        onScrollViewEvent(ofxDatGuiScrollViewEvent(colorList, colorList->get(selectedColor+1), selectedColor+1));
+        selectColorListItem(selectedColor + 1, true);
     } else if (e.target->is("Remove color")){
         if (heightMap.size() > 2){
             int j = heightMap.size()-1-selectedColor;
-            heightMap.removeKey(j);
-            updateColorMapRanges();
-            updateRangesAndBasePlane();
-            colorList->remove(selectedColor);
-            int i = selectedColor;
-            if (i == heightMap.size())
-                i -= 1;
-            selectedColor += 1; // To get i != selectedColor => update
-            onScrollViewEvent(ofxDatGuiScrollViewEvent(colorList, colorList->get(i), i));
+            if (j >= 0 && j < heightMap.size()) {
+                heightMap.removeKey(j);
+                updateColorMapRanges();
+                updateRangesAndBasePlane();
+                colorList->remove(selectedColor);
+                int newIdx = std::min(selectedColor, std::max(0, heightMap.size() - 1));
+                selectColorListItem(newIdx, false);
+            }
         }
     } else if (e.target->is("Move up")){
         int i = selectedColor;
         int j = heightMap.size()-1-i;
-        if (i>0){
+        if (i > 0 && j >= 0 && j + 1 < heightMap.size()){
             heightMap.swapKeys(j, j+1);
             updateColorListColor(i, j);
             updateColorListColor(i-1, j+1);
-            onScrollViewEvent(ofxDatGuiScrollViewEvent(colorList, colorList->get(i-1), i-1));
+            selectColorListItem(i - 1, true);
        }
     } else if (e.target->is("Move down")){
         int i = selectedColor;
         int j = heightMap.size()-1-i;
-        if (j>0){
+        if (j > 0 && j < heightMap.size()){
             heightMap.swapKeys(j, j-1);
             updateColorListColor(i, j);
             updateColorListColor(i+1, j-1);
-            onScrollViewEvent(ofxDatGuiScrollViewEvent(colorList, colorList->get(i+1), i+1));
+            selectColorListItem(i + 1, true);
         }
     } else if (e.target->is("Undo")){
         int i = selectedColor;
         int j = heightMap.size()-1-i;
-        heightMap.setColorKey(j, undoColor);
-        gui3->getColorPicker("ColorPicker")->setColor(undoColor);
-        updateColorListColor(i, j);
+        if (j >= 0 && j < heightMap.size()) {
+            heightMap.setColorKey(j, undoColor);
+            gui3->getColorPicker("ColorPicker")->setColor(undoColor);
+            updateColorListColor(i, j);
+        }
     }
     surfaceDirty = true;
 }
@@ -543,9 +551,11 @@ void SandSurfaceRenderer::onColorPickerEvent(ofxDatGuiColorPickerEvent e){
     if (e.target->is("ColorPicker")) {
         int i = selectedColor;
         int j = heightMap.size()-1-i;
-        heightMap.setColorKey(j, e.color);
-        updateColorListColor(i, j);
-        surfaceDirty = true;
+        if (j >= 0 && j < heightMap.size()) {
+            heightMap.setColorKey(j, e.color);
+            updateColorListColor(i, j);
+            surfaceDirty = true;
+        }
     }
 }
 
@@ -557,11 +567,15 @@ void SandSurfaceRenderer::onSliderEvent(ofxDatGuiSliderEvent e){
     } else if (e.target->is("Height")) {
         int i = selectedColor;
         int j = heightMap.size()-1-i;
-        heightMap.setHeightKey(j, e.value);
-        updateColorMapRanges();
-        updateRangesAndBasePlane();
-        colorList->get(i)->setLabel("Height: "+ofToString(e.value));
-        surfaceDirty = true;
+        if (j >= 0 && j < heightMap.size()) {
+            heightMap.setHeightKey(j, e.value);
+            updateColorMapRanges();
+            updateRangesAndBasePlane();
+            if (i >= 0 && i < colorList->getNumItems() && colorList->get(i)) {
+                colorList->get(i)->setLabel("Height: "+ofToString(e.value));
+            }
+            surfaceDirty = true;
+        }
     }
 }
 
@@ -576,24 +590,36 @@ void SandSurfaceRenderer::onDropdownEvent(ofxDatGuiDropdownEvent e){
     }
 }
 
+void SandSurfaceRenderer::selectColorListItem(int index, bool clearPrevious){
+    const int count = heightMap.size();
+    if (count < 1 || !colorList || index < 0 || index >= count) {
+        return;
+    }
+    if (clearPrevious && selectedColor >= 0 && selectedColor < count && selectedColor != index) {
+        if (auto* prevItem = colorList->get(selectedColor)) {
+            prevItem->setLabelAlignment(ofxDatGuiAlignment::LEFT);
+        }
+    }
+    if (auto* curItem = colorList->get(index)) {
+        curItem->setLabelAlignment(ofxDatGuiAlignment::CENTER);
+    }
+    int j = count - 1 - index;
+    gui3->getColorPicker("ColorPicker")->setColor(heightMap[j].color);
+    undoColor = heightMap[j].color;
+    ofxDatGuiSlider* hgt = gui3->getSlider("Height");
+    hgt->setMin(heightMap.getScalarRangeMin());
+    hgt->setMax(heightMap.getScalarRangeMax());
+    float nmax = (j < count - 1) ? heightMap[j + 1].height : heightMap[j].height + 100.0f;
+    hgt->setMax(nmax);
+    float nmin = (j > 0) ? heightMap[j - 1].height : heightMap[j].height - 100.0f;
+    hgt->setMin(nmin);
+    hgt->setValue(heightMap[j].height);
+    selectedColor = index;
+}
+
 void SandSurfaceRenderer::onScrollViewEvent(ofxDatGuiScrollViewEvent e){
-    int i = e.index;
-    if (i != selectedColor){
-        int j = heightMap.size()-1-i;
-        e.target->setLabelAlignment(ofxDatGuiAlignment::CENTER);
-        colorList->get(selectedColor)->setLabelAlignment(ofxDatGuiAlignment::LEFT);
-//        gui3->getButton("ColorName")->setLabel("Color #"+ofToString(i+1));
-        gui3->getColorPicker("ColorPicker")->setColor(heightMap[j].color);
-        undoColor = heightMap[j].color;
-        ofxDatGuiSlider* hgt = gui3->getSlider("Height");
-        hgt->setMin(heightMap.getScalarRangeMin());
-        hgt->setMax(heightMap.getScalarRangeMax());
-        float nmax = (j < heightMap.size()-1) ? heightMap[j+1].height : heightMap[j].height+100;
-        hgt->setMax(nmax);
-        float nmin = (j > 0) ? heightMap[j-1].height : heightMap[j].height-100;
-        hgt->setMin(nmin);
-        hgt->setValue(heightMap[j].height);
-        selectedColor = i;
+    if (e.index != selectedColor){
+        selectColorListItem(e.index, true);
     }
 }
 

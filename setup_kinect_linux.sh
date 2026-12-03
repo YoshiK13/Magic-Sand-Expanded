@@ -20,6 +20,7 @@ if [ "$1" = "--uninstall" ]; then
   rm -f /etc/udev/rules.d/51-kinect.rules
   rm -f /etc/modprobe.d/kinect-blacklist.conf
   rm -f /etc/tmpfiles.d/kinect-usbfs.conf
+  rm -f /etc/modprobe.d/kinect-usbfs.conf
   rm -f /etc/modprobe.d/usbcore.conf
   if command -v udevadm > /dev/null 2>&1; then
     udevadm control --reload-rules || true
@@ -50,10 +51,14 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c3", MODE="0666", 
 SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02bb", MODE="0666", TAG+="uaccess"
 
 # --- 2. Prevent PulseAudio / PipeWire (ACP) / ModemManager from claiming Kinect audio subdevices ---
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02ad", ENV{PULSE_IGNORE}="1", ENV{ACP_IGNORE}="1", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02be", ENV{PULSE_IGNORE}="1", ENV{ACP_IGNORE}="1", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c3", ENV{PULSE_IGNORE}="1", ENV{ACP_IGNORE}="1", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02bb", ENV{PULSE_IGNORE}="1", ENV{ACP_IGNORE}="1", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02ad", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02be", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02c3", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02bb", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="sound", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="02ad", ENV{PULSE_IGNORE}="1", ENV{ACP_IGNORE}="1"
+SUBSYSTEM=="sound", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="02be", ENV{PULSE_IGNORE}="1", ENV{ACP_IGNORE}="1"
+SUBSYSTEM=="sound", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="02c3", ENV{PULSE_IGNORE}="1", ENV{ACP_IGNORE}="1"
+SUBSYSTEM=="sound", ATTRS{idVendor}=="045e", ATTRS{idProduct}=="02bb", ENV{PULSE_IGNORE}="1", ENV{ACP_IGNORE}="1"
 
 # --- 3. Disable USB autosuspend on Kinect devices, internal NEC hub (0409:005a), and ancestor hubs/xHCI ---
 SUBSYSTEM=="usb", ATTR{idVendor}=="045e", ATTR{idProduct}=="02b0", TEST=="power/control", ATTR{power/control}="on"
@@ -123,37 +128,48 @@ if command -v modprobe > /dev/null 2>&1; then
 fi
 echo "[OK] gspca_kinect blacklisted and unloaded (if present)."
 
-# 3. Increase USB buffer memory in runtime (usbfs_memory_mb=128)
-echo "[3/4] Setting usbfs_memory_mb to 128 MB..."
+# 3. Increase USB buffer memory in runtime (usbfs_memory_mb=128 minimum, preserving 0=unlimited or >128)
+echo "[3/4] Checking kernel USB buffer memory (usbfs_memory_mb)..."
+CURRENT_USB_MB=""
 if [ -f /sys/module/usbcore/parameters/usbfs_memory_mb ]; then
-  echo 128 > /sys/module/usbcore/parameters/usbfs_memory_mb
-  echo "[OK] USB buffer memory temporarily set to 128 MB."
+  CURRENT_USB_MB=$(cat /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || echo "")
+fi
+
+if [ "$CURRENT_USB_MB" = "0" ]; then
+  echo "[OK] USB buffer memory is unlimited (0 MB); preserving existing configuration."
+elif [ -n "$CURRENT_USB_MB" ] && [ "$CURRENT_USB_MB" -ge 128 ] 2>/dev/null; then
+  echo "[OK] USB buffer memory already >= 128 MB (${CURRENT_USB_MB} MB); preserving existing configuration."
 else
-  echo "[WARN] usbcore module parameter path not available at runtime."
-fi
+  if [ -f /sys/module/usbcore/parameters/usbfs_memory_mb ]; then
+    echo 128 > /sys/module/usbcore/parameters/usbfs_memory_mb
+    echo "[OK] USB buffer memory temporarily set to 128 MB."
+  else
+    echo "[WARN] usbcore module parameter path not available at runtime."
+  fi
 
-# 4. Configure non-invasive persistence for usbfs_memory_mb=128 (multi-distro standard)
-echo "[4/4] Configuring non-invasive persistence for usbfs_memory_mb=128..."
+  # 4. Configure non-invasive persistence for usbfs_memory_mb=128 (multi-distro standard)
+  echo "[4/4] Configuring non-invasive persistence for usbfs_memory_mb=128..."
 
-PERSIST_OK=false
+  PERSIST_OK=false
 
-if command -v systemd-tmpfiles > /dev/null 2>&1; then
-  mkdir -p /etc/tmpfiles.d
-  echo "w /sys/module/usbcore/parameters/usbfs_memory_mb - - - - 128" > /etc/tmpfiles.d/kinect-usbfs.conf
-  systemd-tmpfiles --create /etc/tmpfiles.d/kinect-usbfs.conf 2>/dev/null || true
-  echo "[OK] systemd-tmpfiles configured (/etc/tmpfiles.d/kinect-usbfs.conf)."
-  PERSIST_OK=true
-fi
+  if command -v systemd-tmpfiles > /dev/null 2>&1; then
+    mkdir -p /etc/tmpfiles.d
+    echo "w /sys/module/usbcore/parameters/usbfs_memory_mb - - - - 128" > /etc/tmpfiles.d/kinect-usbfs.conf
+    systemd-tmpfiles --create /etc/tmpfiles.d/kinect-usbfs.conf 2>/dev/null || true
+    echo "[OK] systemd-tmpfiles configured (/etc/tmpfiles.d/kinect-usbfs.conf)."
+    PERSIST_OK=true
+  fi
 
-if [ -d /etc/modprobe.d ]; then
-  echo "options usbcore usbfs_memory_mb=128" > /etc/modprobe.d/usbcore.conf
-  echo "[OK] File /etc/modprobe.d/usbcore.conf configured (applies if usbcore is a module)."
-fi
+  if [ -d /etc/modprobe.d ]; then
+    echo "options usbcore usbfs_memory_mb=128" > /etc/modprobe.d/kinect-usbfs.conf
+    echo "[OK] File /etc/modprobe.d/kinect-usbfs.conf configured (applies if usbcore is a module)."
+  fi
 
-if [ "$PERSIST_OK" = true ]; then
-  echo "[OK] Non-invasive persistence configured via systemd-tmpfiles."
-else
-  echo "[WARN] systemd-tmpfiles not available. USB buffer may require manual reset after reboot."
+  if [ "$PERSIST_OK" = true ]; then
+    echo "[OK] Non-invasive persistence configured via systemd-tmpfiles."
+  else
+    echo "[WARN] systemd-tmpfiles not available. USB buffer may require manual reset after reboot."
+  fi
 fi
 
 if command -v ldconfig > /dev/null 2>&1; then

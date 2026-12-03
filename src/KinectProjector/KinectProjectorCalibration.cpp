@@ -36,12 +36,13 @@ ofxKinectProjectorToolkit::ofxKinectProjectorToolkit(ofVec2f sprojRes, ofVec2f s
     calibrated = false;
 }
 
-void ofxKinectProjectorToolkit::calibrate(vector<ofVec3f> pairsKinect,
+bool ofxKinectProjectorToolkit::calibrate(vector<ofVec3f> pairsKinect,
                                           vector<ofVec2f> pairsProjector) {
+    calibrated = false;
     int nPairs = static_cast<int>(pairsKinect.size());
     if (nPairs < 6 || pairsKinect.size() != pairsProjector.size()) {
         ofLogError("ofxKinectProjectorToolkit") << "Insufficient or mismatched calibration point pairs: " << nPairs;
-        return;
+        return false;
     }
     cv::Mat A = cv::Mat::zeros(nPairs * 2, 11, CV_64F);
     cv::Mat yMat = cv::Mat::zeros(nPairs * 2, 1, CV_64F);
@@ -68,16 +69,27 @@ void ofxKinectProjectorToolkit::calibrate(vector<ofVec3f> pairsKinect,
     }
 
     cv::Mat xMat;
-    cv::solve(A, yMat, xMat, cv::DECOMP_QR);
-    for (int i = 0; i < 11; i++) {
-        x[i] = xMat.at<double>(i, 0);
+    if (!cv::solve(A, yMat, xMat, cv::DECOMP_SVD) || xMat.rows != 11 || xMat.cols != 1) {
+        ofLogError("ofxKinectProjectorToolkit") << "Calibration DLT solve failed (singular or degenerate system)";
+        return false;
     }
+    std::array<double, 11> solvedCoeffs{};
+    for (int i = 0; i < 11; i++) {
+        double val = xMat.at<double>(i, 0);
+        if (!std::isfinite(val)) {
+            ofLogError("ofxKinectProjectorToolkit") << "Calibration DLT produced non-finite coefficient at index " << i;
+            return false;
+        }
+        solvedCoeffs[i] = val;
+    }
+    x = solvedCoeffs;
 
     projMatrice = ofMatrix4x4(x[0], x[1], x[2], x[3],
                               x[4], x[5], x[6], x[7],
                               x[8], x[9], x[10], 1,
                               0, 0, 0, 1);
     calibrated = true;
+    return true;
 }
 
 ofMatrix4x4 ofxKinectProjectorToolkit::getProjectionMatrix() {
@@ -173,6 +185,16 @@ bool ofxKinectProjectorToolkit::loadCalibration(string path){
 }
 
 bool ofxKinectProjectorToolkit::saveCalibration(string path){
+    if (!calibrated) {
+        ofLogError("ofxKinectProjectorToolkit") << "Refusing to save uncalibrated projection matrix to " << path;
+        return false;
+    }
+    for (int i = 0; i < 11; i++) {
+        if (!std::isfinite(x[i])) {
+            ofLogError("ofxKinectProjectorToolkit") << "Refusing to save non-finite calibration coefficient at index " << i;
+            return false;
+        }
+    }
     ofxCSG::ensureParentDirectory(path, true);
     ofXml xml;
     auto root = xml.appendChild("CALIBRATION");

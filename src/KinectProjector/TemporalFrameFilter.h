@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #ifndef _TemporalFrameFilter_h_
 #define _TemporalFrameFilter_h_
 
+#include <cstdint>
 #include <vector>
 
 //! Temporal frame filter for colour images
@@ -35,6 +36,8 @@ class CTemporalFrameFilter
 		virtual ~CTemporalFrameFilter();
 
 		void Init(int sx, int sy, int frames);
+
+		void ClearData();
 
 		void NewFrame(unsigned char* imgData, int sx, int sy, int nFrames = 15);
 
@@ -53,13 +56,11 @@ class CTemporalFrameFilter
 
 		std::vector<unsigned char> medianImg;
 
-		std::vector<unsigned char> imgDataBufferCol;
+		std::vector<uint32_t> accumImg;
 
 		int currentFrame;
 
 		bool validBuffer;
-
-		void ClearData();
 		
 		bool ComputeMedianImage();
 

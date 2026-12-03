@@ -92,7 +92,7 @@ void CReferenceMapHandler::CycleMap()
 		if (IDList.size() != ReferenceMaps.size())
 		{
 			PermuteMapOrder();
-			ActualMap = 0;
+			ActualMap = -1;
 		}
 		ActualMap++;
 		if (ActualMap >= static_cast<int>(ReferenceMaps.size()))
@@ -132,7 +132,7 @@ bool CReferenceMapHandler::WriteToFile()
 
 	ofXml XMLOut;
 	auto root = XMLOut.appendChild("MapReferenceSettings");
-	root.appendChild("DefaultMap").set(0);
+	root.appendChild("DefaultMap").set(DefaultMap);
 
 	auto mapsNode = root.appendChild("maps");
 
@@ -188,6 +188,11 @@ bool CReferenceMapHandler::ReadFromFile()
 	{
 		std::string rn = mapNode.getChild("MapName").getValue();
 		std::string rGT = mapNode.getChild("GroundTruth").getValue();
+		if (rn.empty() || rGT.empty())
+		{
+			ofLogWarning("CReferenceMapHandler") << "Skipping malformed map entry in " << refName;
+			continue;
+		}
 
 		ReferenceNames.push_back(rn);
 		ReferenceMaps.push_back(rGT);
@@ -203,6 +208,7 @@ void CReferenceMapHandler::SetCycleMode(int mode)
 	if (CycleMode == 2)
 	{
 		PermuteMapOrder();
+		ActualMap = -1;
 	}
 }
 

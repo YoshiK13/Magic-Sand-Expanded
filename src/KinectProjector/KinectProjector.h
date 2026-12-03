@@ -259,6 +259,7 @@ private:
     void askToFlattenSand();
     void showAlertModal(const std::string& title, const std::string& message);
     void restoreGrabberMaxOffset();
+    void abortCalibration(const std::string& reason);
 
     void drawChessboard(int x, int y, int chessboardSize);
     void drawArrow(ofVec2f projectedPoint, ofVec2f v1);
@@ -349,6 +350,8 @@ private:
 	ofVec2f                     ROICurrentPoint;
 	bool                        doShowROIonProjector;
 	bool                        projFboHasContent;
+	bool                        projSetupWhiteDrawn;
+	bool                        mainFboHasContent;
 
     // Base plane
     ofVec3f basePlaneNormal, basePlaneNormalBack;
@@ -368,6 +371,7 @@ private:
     std::vector<ofPoint> autoCalibPts; // Center of autocalib chess boards
     int currentCalibPts;
     int trials;
+    int totalPointTrials;
     bool upframe;
 
 	// Temporal frame filter for cleaning the colour image used for calibration. It should probably be moved to the grabber class/thread
@@ -384,6 +388,7 @@ private:
 
     // GUI Modal window & interface
 	bool displayGui;
+	bool suppressGuiEvents;
     shared_ptr<ofxModalConfirm>   confirmModal;
     shared_ptr<ofxModalAlert>   calibModal;
     shared_ptr<ofxModalAlert>   alertModal;

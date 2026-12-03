@@ -499,38 +499,59 @@ setup_kinect_system() {
     echo " Configuring udev rules and USB memory for Kinect v1"
     echo "=========================================================="
 
+    local TMP_SCRIPT
+    TMP_SCRIPT=$(mktemp /tmp/magic-sand-kinect-setup.XXXXXX.sh) || {
+        echo "! Unable to create temporary setup script in /tmp."
+        return 1
+    }
+    cp -f "$SCRIPT" "$TMP_SCRIPT" && chmod 755 "$TMP_SCRIPT"
+
+    local rc=1
     if [ "$EUID" -eq 0 ]; then
-        "$SCRIPT"
-        return $?
-    elif command -v pkexec > /dev/null 2>&1; then
-        pkexec "$SCRIPT"
-        return $?
-    elif [ -t 0 ] && command -v sudo > /dev/null 2>&1; then
-        sudo "$SCRIPT"
-        return $?
+        "$TMP_SCRIPT"
+        rc=$?
+    elif [ -t 0 ]; then
+        if command -v sudo > /dev/null 2>&1; then
+            sudo "$TMP_SCRIPT"
+            rc=$?
+        elif command -v pkexec > /dev/null 2>&1; then
+            pkexec "$TMP_SCRIPT"
+            rc=$?
+        else
+            echo "! Neither sudo nor pkexec found. Please execute manually from a root shell: ./Magic-Sand-x86_64.AppImage --setup-kinect"
+            rc=1
+        fi
     elif command -v kdialog > /dev/null 2>&1; then
         if kdialog --title "Magic Sand" --yesno "System configuration required for Kinect sensor permissions and USB buffer memory.\n\nDo you want to apply this configuration now? (Requires administrator password)"; then
             if command -v pkexec > /dev/null 2>&1; then
-                pkexec "$SCRIPT"
-            elif command -v sudo > /dev/null 2>&1; then
-                sudo "$SCRIPT"
+                pkexec "$TMP_SCRIPT"
+                rc=$?
+            else
+                kdialog --title "Magic Sand" --sorry "pkexec is not available. Please run in a terminal:\n./Magic-Sand-x86_64.AppImage --setup-kinect"
+                rc=1
             fi
         fi
-        return $?
     elif command -v zenity > /dev/null 2>&1; then
         if zenity --question --title="Magic Sand" --text="System configuration required for Kinect sensor permissions and USB buffer memory.\n\nDo you want to apply this configuration now? (Requires administrator password)"; then
             if command -v pkexec > /dev/null 2>&1; then
-                pkexec "$SCRIPT"
-            elif command -v sudo > /dev/null 2>&1; then
-                sudo "$SCRIPT"
+                pkexec "$TMP_SCRIPT"
+                rc=$?
+            else
+                zenity --warning --title="Magic Sand" --text="pkexec is not available. Please run in a terminal:\n./Magic-Sand-x86_64.AppImage --setup-kinect"
+                rc=1
             fi
         fi
-        return $?
+    elif command -v pkexec > /dev/null 2>&1; then
+        pkexec "$TMP_SCRIPT"
+        rc=$?
     else
         echo "! No terminal or GUI dialog detected to request permission elevation."
-        echo "  Please execute manually: sudo $SCRIPT"
-        return 1
+        echo "  Please execute manually from a terminal: ./Magic-Sand-x86_64.AppImage --setup-kinect"
+        rc=1
     fi
+
+    rm -f "$TMP_SCRIPT"
+    return "$rc"
 }
 
 # Run setup or uninstall if explicitly requested via parameter
@@ -541,19 +562,28 @@ fi
 
 if [ "$RUN_UNINSTALL" = true ]; then
     UNINSTALL_SCRIPT="$HERE/usr/bin/setup_kinect_linux.sh"
-    if [ "$EUID" -eq 0 ]; then
-        "$UNINSTALL_SCRIPT" --uninstall
-        exit $?
-    elif command -v pkexec > /dev/null 2>&1; then
-        pkexec "$UNINSTALL_SCRIPT" --uninstall
-        exit $?
-    elif [ -t 0 ] && command -v sudo > /dev/null 2>&1; then
-        sudo "$UNINSTALL_SCRIPT" --uninstall
-        exit $?
-    else
-        echo "Please execute: sudo $UNINSTALL_SCRIPT --uninstall"
+    if [ ! -f "$UNINSTALL_SCRIPT" ]; then
+        echo "! Configuration script not found: $UNINSTALL_SCRIPT"
         exit 1
     fi
+    TMP_UNINSTALL=$(mktemp /tmp/magic-sand-kinect-uninstall.XXXXXX.sh) || exit 1
+    cp -f "$UNINSTALL_SCRIPT" "$TMP_UNINSTALL" && chmod 755 "$TMP_UNINSTALL"
+    rc=1
+    if [ "$EUID" -eq 0 ]; then
+        "$TMP_UNINSTALL" --uninstall
+        rc=$?
+    elif [ -t 0 ] && command -v sudo > /dev/null 2>&1; then
+        sudo "$TMP_UNINSTALL" --uninstall
+        rc=$?
+    elif command -v pkexec > /dev/null 2>&1; then
+        pkexec "$TMP_UNINSTALL" --uninstall
+        rc=$?
+    else
+        echo "Please run from a root shell: ./Magic-Sand-x86_64.AppImage --uninstall-kinect"
+        rc=1
+    fi
+    rm -f "$TMP_UNINSTALL"
+    exit "$rc"
 fi
 
 # Check if udev rules and adequate USB buffer memory exist on the host
@@ -561,13 +591,13 @@ KINECT_RULES="/etc/udev/rules.d/51-kinect.rules"
 KINECT_BLACKLIST="/etc/modprobe.d/kinect-blacklist.conf"
 KINECT_PROMPT_FLAG="$DATA_CONTAINER/.kinect_prompted"
 
-# Read current USB buffer memory (unprivileged read from sysfs)
-CURRENT_USB_MB=$(cat /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || echo "0")
+# Read current USB buffer memory (unprivileged read from sysfs; 0 means unlimited in usbcore)
+CURRENT_USB_MB=$(cat /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || echo "")
 
 # Check if system setup is required:
 #   1. Missing Kinect udev rules
 #   2. Missing gspca_kinect blacklist config
-#   3. USB buffer memory is less than 128 MB (recommended for Kinect v1 dual streaming)
+#   3. USB buffer memory is positive and less than 128 MB (0 means unlimited)
 NEEDS_SETUP=false
 if [ ! -f "$KINECT_RULES" ]; then
     echo "[Magic Sand] Kinect udev rules not detected."
@@ -577,25 +607,25 @@ if [ ! -f "$KINECT_BLACKLIST" ]; then
     echo "[Magic Sand] Kinect kernel driver blacklist ($KINECT_BLACKLIST) not detected."
     NEEDS_SETUP=true
 fi
-if [ "$CURRENT_USB_MB" -lt 128 ] 2>/dev/null; then
+if [ -n "$CURRENT_USB_MB" ] && [ "$CURRENT_USB_MB" -gt 0 ] 2>/dev/null && [ "$CURRENT_USB_MB" -lt 128 ] 2>/dev/null; then
     echo "[Magic Sand] Current USB buffer: ${CURRENT_USB_MB} MB (128 MB recommended for Kinect)."
     NEEDS_SETUP=true
 fi
 
 if [ "$NEEDS_SETUP" = true ]; then
-    if [ ! -f "$KINECT_PROMPT_FLAG" ] || [ -t 0 ]; then
+    if [ ! -f "$KINECT_PROMPT_FLAG" ]; then
         echo "[Magic Sand] Initiating Kinect system configuration..."
         setup_kinect_system || true
         touch "$KINECT_PROMPT_FLAG" 2>/dev/null || true
     else
-        echo "[Magic Sand] WARNING: Kinect udev/blacklist/usbfs_memory_mb (${CURRENT_USB_MB} MB) not fully configured. Run: ./Magic-Sand-x86_64.AppImage --setup-kinect"
+        echo "[Magic Sand] WARNING: Kinect udev/blacklist/usbfs_memory_mb (${CURRENT_USB_MB:-unknown} MB) not fully configured. Run: ./Magic-Sand-x86_64.AppImage --setup-kinect"
     fi
 fi
 
 # Opportunistic runtime bump if write permissions to sysfs exist
 if [ -w /sys/module/usbcore/parameters/usbfs_memory_mb ]; then
-    CURRENT_USB_MB=$(cat /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || echo "0")
-    if [ "$CURRENT_USB_MB" -lt 128 ] 2>/dev/null; then
+    CURRENT_USB_MB=$(cat /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || echo "")
+    if [ -n "$CURRENT_USB_MB" ] && [ "$CURRENT_USB_MB" -gt 0 ] 2>/dev/null && [ "$CURRENT_USB_MB" -lt 128 ] 2>/dev/null; then
         echo 128 > /sys/module/usbcore/parameters/usbfs_memory_mb 2>/dev/null || true
     fi
 fi
@@ -622,7 +652,7 @@ chmod -R u+rwX "$DATA_ROOT" 2>/dev/null || true
 # Force-update immutable engine assets (shaders, GUI themes, fonts) before copying mutable files
 # so upgrades from v1.5 (GL2) to v2.0 (GL3) never leave stale shaders in ~/Magic-Sand/data/
 if [ -d "$TEMPLATE_DATA" ]; then
-    for ASSET_DIR in "shaders" "shadersGL2" "shadersGL3" "ofxbraitsch"; do
+    for ASSET_DIR in "shaders" "ofxbraitsch"; do
         if [ -d "$TEMPLATE_DATA/$ASSET_DIR" ]; then
             mkdir -p "$DATA_ROOT/$ASSET_DIR"
             cp -rf "$TEMPLATE_DATA/$ASSET_DIR/." "$DATA_ROOT/$ASSET_DIR/" 2>/dev/null || true
@@ -690,7 +720,7 @@ else
 fi
 
 echo "==> [4/4] Running compilation and packaging inside Docker container..."
-docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -v "$(pwd):/workspace" --privileged magic-sand-appimage-builder-of012
+docker run --rm -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" -v "$(pwd):/workspace" magic-sand-appimage-builder-of012
 
 echo "=============================================================================="
 echo " Build completed successfully!"

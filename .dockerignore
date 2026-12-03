@@ -1,2 +1,7 @@
 .git
-node_modules # si aplica
+AppDir/
+*.AppImage
+obj/
+bin/Magic-Sand
+bin/libs/
+art/

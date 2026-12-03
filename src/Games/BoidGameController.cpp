@@ -22,6 +22,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "BoidGameController.h"
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 //#include <direct.h>
 
@@ -36,7 +38,19 @@ CBoidGameController::CBoidGameController()
 	LastTimeEvent = ofGetElapsedTimef();
 	SetupGameSequence();
 	doFlippedDrawing = false;
+	lastProjectionFlipped = false;
+	guiInteractive = false;
+	seekMotherModeActive = false;
 	vehiclesFboHasContent = false;
+	showMotherFish = false;
+	showMotherRabbit = false;
+	motherPlatformSize = 30.0f;
+	Player1Score = 0.0;
+	Player2Score = 0.0;
+	Player1Food = 0.0;
+	Player2Food = 0.0;
+	Player1Skins = 0.0;
+	Player2Skins = 0.0;
 }
 
 CBoidGameController::~CBoidGameController()
@@ -67,7 +81,8 @@ void CBoidGameController::setup(std::shared_ptr<KinectProjector> const& k)
 	showMotherFish = false;
 	showMotherRabbit = false;
 	motherPlatformSize = 30;
-	doFlippedDrawing = kinectProjector->getProjectionFlipped();
+	doFlippedDrawing = kinectProjector ? kinectProjector->getProjectionFlipped() : false;
+	lastProjectionFlipped = doFlippedDrawing;
 
 	setupGui();
 }
@@ -76,8 +91,17 @@ void CBoidGameController::setup(std::shared_ptr<KinectProjector> const& k)
 
 void CBoidGameController::updateBOIDS()
 {
-	// Set static varible that indicate if all BOIDS should be drawn flipped
-	doFlippedDrawing = kinectProjector->getProjectionFlipped();
+	if (!kinectProjector) return;
+	const bool currentProjFlipped = kinectProjector->getProjectionFlipped();
+	if (currentProjFlipped != lastProjectionFlipped) {
+		lastProjectionFlipped = currentProjFlipped;
+		doFlippedDrawing = currentProjFlipped;
+		if (gui) {
+			if (auto* tgl = gui->getToggle("Draw flipped")) {
+				tgl->setChecked(doFlippedDrawing);
+			}
+		}
+	}
 	Vehicle::setDrawFlipped(doFlippedDrawing);
 
 	if (kinectProjector->isImageStabilized()) {
@@ -95,7 +119,13 @@ void CBoidGameController::updateBOIDS()
 			s.update();
 			dangerBOIDS.push_back(DangerousBOID(s.getLocation(), s.getVelocity(), s.getSize() * 4));
 		}
-		drawVehicles();
+		if (fboVehicles.isAllocated()) {
+			fboVehicles.begin();
+			ofClear(255, 255, 255, 0);
+			drawVehicles();
+			fboVehicles.end();
+			vehiclesFboHasContent = true;
+		}
 	}
 }
 
@@ -105,27 +135,19 @@ void CBoidGameController::update()
 {
 	float resultTime = ofGetElapsedTimef();
 
-
-
 	eGameState sequence = GameSequence[CurrentGameSequence];
-	//if (sequence == GAME_STATE_SHOWMAPNAME)
-	//{
-	//	// Do nothing in update
-	//}
 	if (sequence == GAME_STATE_PLAYANDSHOWCOUNTDOWN)
 	{
-		fboVehicles.begin();
-		ofClear(255, 255, 255, 0);
 		updateBOIDS();
-		fboVehicles.end();
-		vehiclesFboHasContent = true;
 
-		fboHUD.begin();
-		ofClear(255, 255, 255, 0);
-		ComputeScores();
-		DrawScoresOnFBO();
-		PlayAndShowCountDown(resultTime);
-		fboHUD.end();
+		if (fboHUD.isAllocated()) {
+			fboHUD.begin();
+			ofClear(255, 255, 255, 0);
+			ComputeScores();
+			DrawScoresOnFBO();
+			PlayAndShowCountDown(resultTime);
+			fboHUD.end();
+		}
 	}
 	else if (sequence == GAME_STATE_SHOWINTERMIDEATERESULT)
 	{
@@ -139,13 +161,9 @@ void CBoidGameController::update()
 	{
 		if (hasAnyVehicles())
 		{
-			fboVehicles.begin();
-			ofClear(255, 255, 255, 0);
 			updateBOIDS();
-			fboVehicles.end();
-			vehiclesFboHasContent = true;
 		}
-		else if (vehiclesFboHasContent)
+		else if (vehiclesFboHasContent && fboVehicles.isAllocated())
 		{
 			fboVehicles.begin();
 			ofClear(255, 255, 255, 0);
@@ -160,14 +178,15 @@ void CBoidGameController::update()
 		if (resultTime - LastTimeEvent > DeltaTime)
 		{
 			CurrentGameSequence++;
-			// Debug check
-			if (CurrentGameSequence >= GameSequence.size())
-				CurrentGameSequence = GameSequence.size() - 1;
+			if (CurrentGameSequence >= static_cast<int>(GameSequence.size()))
+				CurrentGameSequence = static_cast<int>(GameSequence.size()) - 1;
 
 			InitiateGameSequence();
 		}
 	}
-	gui->update();
+	if (gui && guiInteractive) {
+		gui->update();
+	}
 }
 
 void CBoidGameController::ComputeScores()
@@ -175,68 +194,83 @@ void CBoidGameController::ComputeScores()
 	Player1Score = 0;
 	Player2Score = 0;
 
-	double xmid = kinectROI.x + kinectROI.width / 2;
+	const double dtScale = std::clamp(static_cast<double>(ofGetLastFrameTime()), 0.0, 0.1) * 60.0;
+	double xmid = kinectROI.x + kinectROI.width / 2.0;
+	double ymid = kinectROI.y + kinectROI.height / 2.0;
+	double projMidX = projROI.x + projROI.width / 2.0;
+	if (kinectProjector && kinectProjector->isCalibrated()) {
+		projMidX = kinectProjector->kinectCoordToProjCoord(static_cast<float>(xmid), static_cast<float>(ymid)).x;
+	}
 
 	double FishMassP1 = 0;
 	double FishMassP2 = 0;
-	for (int i = 0; i < fish.size(); i++)
+	for (size_t i = 0; i < fish.size(); i++)
 	{
 		ofPoint loc = fish[i].getLocation();
 		double size = fish[i].getSize();
+		double px = (kinectProjector && kinectProjector->isCalibrated())
+			? kinectProjector->kinectCoordToProjCoord(loc.x, loc.y).x
+			: loc.x;
 
-		if (loc.x < xmid)
-		{
-			FishMassP2 += size;
-		}
-		else
+		if (px < projMidX)
 		{
 			FishMassP1 += size;
 		}
+		else
+		{
+			FishMassP2 += size;
+		}
 	}
-	Player1Food += FishMassP1 / 2000.0;
-	Player2Food += FishMassP2 / 2000.0;
+	Player1Food += (FishMassP1 / 2000.0) * dtScale;
+	Player2Food += (FishMassP2 / 2000.0) * dtScale;
 
 	double NrabP1 = 0;
 	double NrabP2 = 0;
 
-	for (int i = 0; i < rabbits.size(); i++)
+	for (size_t i = 0; i < rabbits.size(); i++)
 	{
 		ofPoint loc = rabbits[i].getLocation();
+		double px = (kinectProjector && kinectProjector->isCalibrated())
+			? kinectProjector->kinectCoordToProjCoord(loc.x, loc.y).x
+			: loc.x;
 
-		if (loc.x < xmid)
-		{
-			NrabP2 += 1;
-		}
-		else
+		if (px < projMidX)
 		{
 			NrabP1 += 1;
 		}
+		else
+		{
+			NrabP2 += 1;
+		}
 	}
-	Player1Skins += NrabP1 / 200.0;
-	Player2Skins += NrabP2 / 200.0;
+	Player1Skins += (NrabP1 / 200.0) * dtScale;
+	Player2Skins += (NrabP2 / 200.0) * dtScale;
 
 	Player1Score = Player1Skins + Player1Food;
 	Player2Score = Player2Skins + Player2Food;
 }
 
-void CBoidGameController::PlayAndShowCountDown(int resultTime)
+void CBoidGameController::PlayAndShowCountDown(float resultTime)
 {
 	int DeltaTime = GameSequenceTimings[CurrentGameSequence];
-	int timeleft = DeltaTime - (resultTime - LastTimeEvent);
+	int timeleft = std::max(0, DeltaTime - static_cast<int>(resultTime - LastTimeEvent));
 
 	std::string timeString = ofToString(timeleft);
 
 	double sW = scoreFont.stringWidth(timeString);
-	double sH = scoreFont.stringHeight(timeString);
 
-	double sx = projROI.x + (projROI.width / 2 - sW/2);
+	double sx = projROI.x + (projROI.width / 2 - sW / 2);
 	double sy = projROI.y + 70;
 
+	ofPushStyle();
+	ofSetColor(255, 255, 255);
 	scoreFont.drawString(timeString, sx, sy);
+	ofPopStyle();
 }
 
 void CBoidGameController::DrawScoresOnFBO()
 {
+	ofPushStyle();
 	ofSetColor(250, 250, 210);
 
 	std::string P1ScoreStr = 
@@ -245,7 +279,6 @@ void CBoidGameController::DrawScoresOnFBO()
 		"Score: " + ofToString((int)(Player1Skins + Player1Food));
 
 	double sW = scoreFontSmall.stringWidth(P1ScoreStr);
-	double sH = scoreFontSmall.stringHeight(P1ScoreStr);
 
 	double cp1 = getOrientedX(projROI.x + projROI.width / 4);
 	double sx = cp1 - sW / 2;
@@ -257,7 +290,6 @@ void CBoidGameController::DrawScoresOnFBO()
 		"Score: " + ofToString((int)(Player2Skins + Player2Food));
 
 	double sW2 = scoreFontSmall.stringWidth(P2ScoreStr);
-	double sH2 = scoreFontSmall.stringHeight(P2ScoreStr);
 
 	double cp2 = getOrientedX(projROI.x + 3 * projROI.width / 4);
 	double sx2 = cp2 - sW2 / 2;
@@ -269,15 +301,13 @@ void CBoidGameController::DrawScoresOnFBO()
 	double xmid = kinectROI.x + kinectROI.width / 2;
 	double ymid = kinectROI.y + kinectROI.height / 2;
 
-	ofVec2f projMid = kinectProjector->kinectCoordToProjCoord(xmid, ymid);
+	ofVec2f projMid = kinectProjector ? kinectProjector->kinectCoordToProjCoord(xmid, ymid) : ofVec2f(projROI.x + projROI.width / 2, projROI.y + projROI.height / 2);
 	float orientedMidX = getOrientedX(projMid.x);
 
+	ofFill();
 	ofSetColor(0, 255, 255);
-	ofSetLineWidth(3.0f);
-	ofVec2f ps(orientedMidX, projROI.getMinY());
-	ofVec2f pe(orientedMidX, projROI.getMaxY());
-
-	ofDrawLine(ps, pe);
+	ofDrawRectangle(orientedMidX - 1.5f, projROI.getMinY(), 3.0f, projROI.getHeight());
+	ofPopStyle();
 }
 
 
@@ -285,41 +315,52 @@ void CBoidGameController::DrawFinalScoresOnFBO()
 {
 	DrawScoresOnFBO();
 
+	ofPushStyle();
 	ofSetColor(255, 255, 255);
 	Player1Score = Player1Skins + Player1Food;
 	Player2Score = Player2Skins + Player2Food;
 
-	std::string scorestr = "You won!";
-	double sW = nameFont.stringWidth(scorestr);
-	double sH = nameFont.stringHeight(scorestr);
-
-	double sy = projROI.y + (projROI.height / 2 - sH / 2);
-	double sx = 0;
-
-	if (Player1Score > Player2Score)
+	const int p1Int = static_cast<int>(Player1Score);
+	const int p2Int = static_cast<int>(Player2Score);
+	if (p1Int == p2Int)
 	{
-		double cp = getOrientedX(projROI.x + projROI.width / 4);
-		sx = cp - sW / 2;
+		std::string tieStr = "Draw!";
+		double sW = scoreFont.stringWidth(tieStr);
+		double sH = scoreFont.stringHeight(tieStr);
+		double sx = projROI.x + (projROI.width / 2.0 - sW / 2.0);
+		double sy = projROI.y + (projROI.height / 2.0 - sH / 2.0);
+		scoreFont.drawString(tieStr, sx, sy);
 	}
 	else
 	{
-		double cp = getOrientedX(projROI.x + 3 * projROI.width / 4);
-		sx = cp - sW / 2;
+		std::string scorestr = "You won!";
+		double sW = scoreFont.stringWidth(scorestr);
+		double sH = scoreFont.stringHeight(scorestr);
+		double sy = projROI.y + (projROI.height / 2.0 - sH / 2.0);
+		double cp = (p1Int > p2Int)
+			? getOrientedX(projROI.x + projROI.width / 4)
+			: getOrientedX(projROI.x + 3 * projROI.width / 4);
+		double sx = cp - sW / 2.0;
+		scoreFont.drawString(scorestr, sx, sy);
 	}
-
-	scoreFont.drawString(scorestr, sx, sy);
+	ofPopStyle();
 }
 
 void CBoidGameController::drawMainWindow(float x, float y, float width, float height) 
 {
 	BaseGameController::drawMainWindow(x, y, width, height);
-	gui->draw();
+	if (gui) {
+		gui->draw();
+	}
 }
 
 void CBoidGameController::drawPreviewScene(float x, float y, float width, float height)
 {
 	if (vehiclesFboHasContent && fboVehicles.isAllocated()) {
+		ofPushStyle();
+		ofSetColor(255, 255, 255);
 		fboVehicles.draw(x, y, width, height);
+		ofPopStyle();
 	}
 }
 
@@ -330,14 +371,22 @@ void CBoidGameController::drawPreviewHUD(float x, float y, float width, float he
 		sequence == GAME_STATE_PLAYANDSHOWCOUNTDOWN ||
 		sequence == GAME_STATE_SHOWFINALRESULT)
 	{
-		fboHUD.draw(x, y, width, height);
+		if (fboHUD.isAllocated()) {
+			ofPushStyle();
+			ofSetColor(255, 255, 255);
+			fboHUD.draw(x, y, width, height);
+			ofPopStyle();
+		}
 	}
 }
 
 void CBoidGameController::drawScene()
 {
 	if (vehiclesFboHasContent && fboVehicles.isAllocated()) {
+		ofPushStyle();
+		ofSetColor(255, 255, 255);
 		fboVehicles.getTexture().draw(0, 0);
+		ofPopStyle();
 	}
 }
 
@@ -349,7 +398,10 @@ void CBoidGameController::drawHUD()
 		sequence == GAME_STATE_SHOWFINALRESULT)
 	{
 		if (fboHUD.isAllocated()) {
+			ofPushStyle();
+			ofSetColor(255, 255, 255);
 			fboHUD.getTexture().draw(0, 0);
+			ofPopStyle();
 		}
 	}
 }
@@ -359,11 +411,6 @@ bool  CBoidGameController::InitiateGameSequence()
 {
 	eGameState sequence = GameSequence[CurrentGameSequence];
 
-//	if (sequence == GAME_STATE_SHOWMAPNAME)
-//	{
-////		CreateWelcomeScreen();
-//		std::cout << "Created welcome screen" << std::endl;
-//	}
 	if (sequence == GAME_STATE_SHOWSPLASHSCREEN)
 	{
 		CreateSplashScreen();
@@ -371,15 +418,8 @@ bool  CBoidGameController::InitiateGameSequence()
 	}
 	else if (sequence == GAME_STATE_PLAYANDSHOWCOUNTDOWN)
 	{
-		fboVehicles.begin();
-		ofClear(255, 255, 255, 0);
-
-		fboVehicles.end();
-		fish.clear();
-		rabbits.clear();
-		sharks.clear();
-		showMotherFish = false;
-		showMotherRabbit = false;
+		clearAllAnimals();
+		seekMotherModeActive = false;
 
 		int nFish = 50;
 		int nRabbit = 10;
@@ -426,7 +466,6 @@ bool  CBoidGameController::InitiateGameSequence()
 		Player2Skins = 0;
 
 		UpdateGUI();
-//		std::cout << "Playing with countdown started" << std::endl;
 	}
 	else if (sequence == GAME_STATE_SHOWINTERMIDEATERESULT)
 	{
@@ -434,12 +473,22 @@ bool  CBoidGameController::InitiateGameSequence()
 	}
 	else if (sequence == GAME_STATE_SHOWFINALRESULT)
 	{
-		fboHUD.begin();
-		ofClear(255, 255, 255, 0);
-
-		DrawFinalScoresOnFBO();
-
-		fboHUD.end();
+		if (fboHUD.isAllocated()) {
+			fboHUD.begin();
+			ofClear(255, 255, 255, 0);
+			DrawFinalScoresOnFBO();
+			fboHUD.end();
+		}
+	}
+	else if (sequence == GAME_STATE_IDLE)
+	{
+		clearAllAnimals();
+		if (fboHUD.isAllocated()) {
+			fboHUD.begin();
+			ofClear(255, 255, 255, 0);
+			fboHUD.end();
+		}
+		UpdateGUI();
 	}
 
 	LastTimeEvent = ofGetElapsedTimef();
@@ -456,10 +505,9 @@ bool CBoidGameController::CreateSplashScreen()
 		ofLogVerbose("CreateSplashScreen") << "splash screen invalid";
 		return false;
 	}
+	if (!fboHUD.isAllocated())
+		return false;
 
-	// pH = 800, pW = 1280,  sH = 600, sW = 800
-	// scale = 800 / 600
-	// Swn = 800 / 600 * 800
 	double scale = projROI.getHeight() / sH;
 	double sWn = scale * sW;
 	double sHn = projROI.getHeight();
@@ -475,11 +523,12 @@ bool CBoidGameController::CreateSplashScreen()
 	double ys = projROI.y + (projROI.height / 2 - sHn / 2);
 
 	fboHUD.begin();
-	ofClear(255, 255, 255, 0);
-	ofBackground(255);
+	ofPushStyle();
+	ofClear(255, 255, 255, 255);
+	ofSetColor(255, 255, 255);
 
 	splashScreen.draw(xs, ys, sWn, sHn);
-
+	ofPopStyle();
 	fboHUD.end();
 	return true;
 }
@@ -489,12 +538,19 @@ bool CBoidGameController::StartGame(int difficulty)
 	GameDifficulty = difficulty;
 	if (GameSequence[CurrentGameSequence] != GAME_STATE_IDLE)
 	{
-		// Stop the game
-		CurrentGameSequence = GameSequence.size() - 1; // Set to IDLE by default
+		// Stop the game and clean up
+		CurrentGameSequence = static_cast<int>(GameSequence.size()) - 1;
+		clearAllAnimals();
+		if (fboHUD.isAllocated()) {
+			fboHUD.begin();
+			ofClear(255, 255, 255, 0);
+			fboHUD.end();
+		}
+		UpdateGUI();
 		return false;
 	}
 
-	projROI = kinectProjector->getProjectorActiveROI();
+	projROI = kinectProjector ? kinectProjector->getProjectorActiveROI() : ofRectangle(0, 0, projRes.x, projRes.y);
 	
 	CurrentGameSequence = 0;
 	InitiateGameSequence();
@@ -506,16 +562,10 @@ bool CBoidGameController::StartSeekMotherGame()
 {
 	if (GameSequence[CurrentGameSequence] != GAME_STATE_IDLE)
 	{
-		// Stop the current game
-		CurrentGameSequence = GameSequence.size() - 1; // Set to IDLE by default
+		CurrentGameSequence = static_cast<int>(GameSequence.size()) - 1;
 	}
-	fboVehicles.begin();
-	ofClear(255, 255, 255, 0);
-
-	fboVehicles.end();
-	fish.clear();
-	rabbits.clear();
-	sharks.clear();
+	clearAllAnimals();
+	projROI = kinectProjector ? kinectProjector->getProjectorActiveROI() : ofRectangle(0, 0, projRes.x, projRes.y);
 	addMotherFish();
 	addMotherRabbit();
 
@@ -525,20 +575,23 @@ bool CBoidGameController::StartSeekMotherGame()
 	for (int i = 0; i < 10; i++)
 		addNewRabbit();
 
+	seekMotherModeActive = hasAnyVehicles();
 	UpdateGUI();
 	return true;
 }
 
 void CBoidGameController::setProjectorRes(ofVec2f& PR)
 {
-	projRes = PR;
+	projRes.x = std::max(1.0f, PR.x);
+	projRes.y = std::max(1.0f, PR.y);
+	projROI = ofRectangle(0, 0, projRes.x, projRes.y);
 
-	fboVehicles.allocate(projRes.x, projRes.y, GL_RGBA);
+	fboVehicles.allocate(static_cast<int>(projRes.x), static_cast<int>(projRes.y), GL_RGBA);
 	fboVehicles.begin();
 	ofClear(255, 255, 255, 0);
 	fboVehicles.end();
 
-	fboHUD.allocate(projRes.x, projRes.y, GL_RGBA);
+	fboHUD.allocate(static_cast<int>(projRes.x), static_cast<int>(projRes.y), GL_RGBA);
 	fboHUD.begin();
 	ofClear(255, 255, 255, 0);
 	fboHUD.end();
@@ -552,19 +605,22 @@ void CBoidGameController::setKinectRes(ofVec2f& KR)
 void CBoidGameController::setKinectROI(ofRectangle &KROI)
 {
 	kinectROI = KROI;
-	doFlippedDrawing = kinectProjector->getProjectionFlipped();
+	for (auto& f : fish) {
+		f.setBorders(kinectROI);
+	}
+	for (auto& r : rabbits) {
+		r.setBorders(kinectROI);
+	}
+	for (auto& s : sharks) {
+		s.setBorders(kinectROI);
+	}
 }
 
 void CBoidGameController::setDebug(bool flag)
 {
 	debugOn = flag;
-
 	if (flag)
 	{
-		std::string BaseDir = "data/boidGame/DebugFiles/";
-//		system("mkdir" + BaseDir.c_str());
-
-		// By default the application looks in data
 		debugBaseDir = "boidGame/DebugFiles/";
 	}
 }
@@ -612,44 +668,46 @@ void CBoidGameController::addNewFish() {
 	// Do not add fish at borders
 	double W = kinectROI.getWidth() * 0.60;
 	double H = kinectROI.getHeight() * 0.60;
-	double X = kinectROI.getLeft() + 0.20 * W;
-	double Y = kinectROI.getTop() + 0.20 * H;
+	double X = kinectROI.getLeft() + 0.20 * kinectROI.getWidth();
+	double Y = kinectROI.getTop() + 0.20 * kinectROI.getHeight();
 	ofRectangle fishROI(X, Y, W, H);
 
-	setRandomVehicleLocation(fishROI, true, location);
+	if (!setRandomVehicleLocation(fishROI, true, location)) {
+		return;
+	}
 	auto f = Fish(kinectProjector, location, kinectROI, motherFish);
 	f.setup();
 	fish.push_back(f);
-
-	//if (fish.size() / 30 > sharks.size())
-	//	addNewShark();
 }
 
 void CBoidGameController::addNewShark()
 {
 	ofVec2f location;
-	// Do not add  at borders
+	// Do not add at borders
 	double W = kinectROI.getWidth() * 0.60;
 	double H = kinectROI.getHeight() * 0.60;
-	double X = kinectROI.getLeft() + 0.20 * W;
-	double Y = kinectROI.getTop() + 0.20 * H;
+	double X = kinectROI.getLeft() + 0.20 * kinectROI.getWidth();
+	double Y = kinectROI.getTop() + 0.20 * kinectROI.getHeight();
 	ofRectangle ROI(X, Y, W, H);
 
-	setRandomVehicleLocation(ROI, true, location);
+	if (!setRandomVehicleLocation(ROI, true, location)) {
+		return;
+	}
 	auto s = Shark(kinectProjector, location, kinectROI, motherFish);
 	s.setup();
 	sharks.push_back(s);
-
 }
 
 void CBoidGameController::addNewRabbit() {
 	ofVec2f location;
 	double W = kinectROI.getWidth() * 0.60;
 	double H = kinectROI.getHeight() * 0.60;
-	double X = kinectROI.getLeft() + 0.20 * W;
-	double Y = kinectROI.getTop() + 0.20 * H;
+	double X = kinectROI.getLeft() + 0.20 * kinectROI.getWidth();
+	double Y = kinectROI.getTop() + 0.20 * kinectROI.getHeight();
 	ofRectangle rabbitROI(X, Y, W, H);
-	setRandomVehicleLocation(rabbitROI, false, location);
+	if (!setRandomVehicleLocation(rabbitROI, false, location)) {
+		return;
+	}
 	auto r = Rabbit(kinectProjector, location, kinectROI, motherRabbit);
 	r.setup();
 	rabbits.push_back(r);
@@ -740,6 +798,7 @@ void CBoidGameController::drawVehicles()
 
 void CBoidGameController::drawMotherFish()
 {
+	if (!kinectProjector) return;
 	// Mother fish scale
 	float sc = 10;
 	float tailSize = 1 * sc;
@@ -747,12 +806,14 @@ void CBoidGameController::drawMotherFish()
 	float fishHead = tailSize;
 	float tailangle = 0;
 
+	ofPushStyle();
 	ofPushMatrix();
-	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherFish.x + tailSize, motherFish.y));
+	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherFish.x, motherFish.y));
 	if (isInverted())
 	{
 		ofRotateDeg(180.0f);
 	}
+	ofTranslate(tailSize, 0);
 
 	ofFill();
 	ofSetColor(ofColor::blueSteel);
@@ -771,22 +832,26 @@ void CBoidGameController::drawMotherFish()
 	fish.curveTo(ofPoint(-fishLength - tailSize*cos(tailangle - 0.8), tailSize*sin(tailangle - 0.8)));
 	fish.curveTo(ofPoint(-fishLength - tailSize*cos(tailangle - 0.8), tailSize*sin(tailangle - 0.8)));
 	fish.close();
-	ofSetLineWidth(2.0);
+	ofSetLineWidth(ofIsGLProgrammableRenderer() ? 1.0f : 2.0f);
 	fish.draw();
 	ofSetColor(255);
 	ofDrawCircle(0, 0, 5);
 	ofPopMatrix();
+	ofPopStyle();
 }
 
 void CBoidGameController::drawMotherRabbit()
 {
+	if (!kinectProjector) return;
 	float sc = 2; // MotherRabbit scale
+	ofPushStyle();
 	ofPushMatrix();
-	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherRabbit.x + 5 * sc, motherRabbit.y));
+	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherRabbit.x, motherRabbit.y));
 	if (isInverted())
 	{
 		ofRotateDeg(180.0f);
 	}
+	ofTranslate(5 * sc, 0);
 
 	ofFill();
 	ofSetColor(ofColor::green);
@@ -830,11 +895,12 @@ void CBoidGameController::drawMotherRabbit()
 	ofDrawCircle(8.5*sc, 0, 1 * sc);
 
 	ofPopMatrix();
-	ofSetColor(255);
+	ofPopStyle();
 }
 
 void CBoidGameController::setupGui() {
-	// instantiate and position the gui //
+	delete gui;
+	gui = nullptr;
 	gui = new ofxDatGui();
 	//	auto animalGame = gui->addFolder("Animal Game", ofColor::greenYellow);
 
@@ -873,6 +939,23 @@ bool CBoidGameController::hasAnyVehicles() const
 	return !fish.empty() || !rabbits.empty() || !sharks.empty() || showMotherFish || showMotherRabbit;
 }
 
+void CBoidGameController::clearAllAnimals()
+{
+	fish.clear();
+	rabbits.clear();
+	sharks.clear();
+	dangerBOIDS.clear();
+	showMotherFish = false;
+	showMotherRabbit = false;
+	seekMotherModeActive = false;
+	if (fboVehicles.isAllocated()) {
+		fboVehicles.begin();
+		ofClear(255, 255, 255, 0);
+		fboVehicles.end();
+	}
+	vehiclesFboHasContent = false;
+}
+
 void CBoidGameController::UpdateGUI()
 {
 	if (!gui) return;
@@ -881,34 +964,19 @@ void CBoidGameController::UpdateGUI()
 	gui->getSlider("# of sharks")->setValue(sharks.size());
 	gui->getToggle("Mother fish")->setChecked(showMotherFish);
 	gui->getToggle("Mother rabbit")->setChecked(showMotherRabbit);
+	gui->getToggle("Draw flipped")->setChecked(doFlippedDrawing);
 }
 
 bool CBoidGameController::isIdle()
 {
-	return(GameSequence[CurrentGameSequence] == GAME_STATE_IDLE);
+	return (GameSequence[CurrentGameSequence] == GAME_STATE_IDLE) && !seekMotherModeActive;
 }
 
 void CBoidGameController::onButtonEvent(ofxDatGuiButtonEvent e) {
 	if (e.target->is("Remove all animals")) {
-		fish.clear();
-		rabbits.clear();
-		sharks.clear();
-		showMotherFish = false;
-		showMotherRabbit = false;
-		gui->getSlider("# of fish")->setValue(0);
-		gui->getSlider("# of rabbits")->setValue(0);
-		gui->getSlider("# of sharks")->setValue(0);
-		gui->getToggle("Mother fish")->setChecked(false);
-		gui->getToggle("Mother rabbit")->setChecked(false);
+		clearAllAnimals();
+		UpdateGUI();
 	}
-	//else if (e.target->is("Start Sandimal game"))
-	//{
-	//	StartGame();
-	//}
-	//else if (e.target->is("Start Seek Mother game"))
-	//{
-	//	StartSeekMotherGame();
-	//}
 }
 
 void CBoidGameController::onToggleEvent(ofxDatGuiToggleEvent e) {
@@ -919,6 +987,12 @@ void CBoidGameController::onToggleEvent(ofxDatGuiToggleEvent e) {
 		}
 		else {
 			showMotherFish = e.checked;
+			if (!showMotherFish) {
+				for (auto& f : fish) {
+					f.resetMother();
+				}
+				updateSeekMotherModeState();
+			}
 		}
 	}
 	else if (e.target->is("Mother rabbit")) {
@@ -928,6 +1002,12 @@ void CBoidGameController::onToggleEvent(ofxDatGuiToggleEvent e) {
 		}
 		else {
 			showMotherRabbit = e.checked;
+			if (!showMotherRabbit) {
+				for (auto& r : rabbits) {
+					r.resetMother();
+				}
+				updateSeekMotherModeState();
+			}
 		}
 	}
 	else if (e.target->is("Draw flipped")) {
@@ -935,36 +1015,46 @@ void CBoidGameController::onToggleEvent(ofxDatGuiToggleEvent e) {
 	}
 }
 
-void CBoidGameController::onSliderEvent(ofxDatGuiSliderEvent e) {
-	if (e.target->is("# of fish")) {
-		if (e.value > fish.size())
-			while (e.value > fish.size()) {
-				addNewFish();
-			}
-		if (e.value < fish.size())
-			while (e.value < fish.size()) {
-				fish.pop_back();
-			}
+void CBoidGameController::updateSeekMotherModeState() {
+	if (seekMotherModeActive && !hasAnyVehicles()) {
+		seekMotherModeActive = false;
+	}
+}
 
+void CBoidGameController::onSliderEvent(ofxDatGuiSliderEvent e) {
+	const int targetCount = std::max(0, static_cast<int>(std::lround(e.value)));
+	if (e.target->is("# of fish")) {
+		while (targetCount > static_cast<int>(fish.size())) {
+			const size_t before = fish.size();
+			addNewFish();
+			if (fish.size() == before) break;
+		}
+		while (targetCount < static_cast<int>(fish.size())) {
+			fish.pop_back();
+		}
 	}
 	else if (e.target->is("# of rabbits")) {
-		if (e.value > rabbits.size())
-			while (e.value > rabbits.size()) {
-				addNewRabbit();
-			}
-		if (e.value < rabbits.size())
-			while (e.value < rabbits.size()) {
-				rabbits.pop_back();
-			}
+		while (targetCount > static_cast<int>(rabbits.size())) {
+			const size_t before = rabbits.size();
+			addNewRabbit();
+			if (rabbits.size() == before) break;
+		}
+		while (targetCount < static_cast<int>(rabbits.size())) {
+			rabbits.pop_back();
+		}
 	}
 	else if (e.target->is("# of sharks")) {
-		if (e.value > sharks.size())
-			while (e.value > sharks.size()) {
-				addNewShark();
-			}
-		if (e.value < sharks.size())
-			while (e.value < sharks.size()) {
-				sharks.pop_back();
-			}
+		while (targetCount > static_cast<int>(sharks.size())) {
+			const size_t before = sharks.size();
+			addNewShark();
+			if (sharks.size() == before) break;
+		}
+		while (targetCount < static_cast<int>(sharks.size())) {
+			sharks.pop_back();
+		}
+		if (sharks.empty()) {
+			dangerBOIDS.clear();
+		}
 	}
+	updateSeekMotherModeState();
 }

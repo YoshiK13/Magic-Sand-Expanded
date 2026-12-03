@@ -25,7 +25,7 @@ General Public License for more details.
 #include <cmath>
 
 KinectGrabber::KinectGrabber()
-:newFrame(true),
+:newFrame(false),
 bufferInitiated(false),
 firstImageReady(false),
 storedframes(0),
@@ -95,8 +95,7 @@ bool KinectGrabber::setup(){
 
 	kinectDepthImage.allocate(width, height, 1);
     filteredframe.allocate(width, height, 1);
-    kinectColorImage.allocate(width, height);
-    kinectColorImage.setUseTexture(false);
+    filteredframe.setImageType(OF_IMAGE_GRAYSCALE);
 	return openKinect();
 }
 
@@ -109,24 +108,20 @@ void KinectGrabber::reinitKinect() {
 }
 
 void KinectGrabber::drainChannels() {
-	ofFloatPixels tmpFiltered;
-	while (filtered.tryReceive(tmpFiltered)) {}
-	ofPixels tmpColored;
-	while (colored.tryReceive(tmpColored)) {}
-	std::vector<ofVec2f> tmpGrad;
-	while (gradient.tryReceive(tmpGrad)) {}
+	KinectFrame tmpFrame;
+	while (frames.tryReceive(tmpFrame)) {}
 	storedframes.store(0);
 }
 
 bool KinectGrabber::openKinect() {
 	bool opened = kinect.open();
-	kinectOpened.store(opened);
 	if (opened) {
 		kinectStalled.store(false);
-		ofMatrix4x4 mat = computeWorldMatrix();
+		ofMatrix4x4 mat = computeWorldMatrix(true);
 		std::lock_guard<std::mutex> lock(worldMatrixLock);
 		cachedWorldMatrix = mat;
 	}
+	kinectOpened.store(opened);
 	return opened;
 }
 
@@ -166,7 +161,7 @@ void KinectGrabber::initiateBuffers(void){
     averagingSlotIndex=0;
     
     /* Initialize the statistics buffer: */
-    statBuffer.assign(totalPixels * 3, 0.0f);
+    statBuffer.assign(totalPixels * 3, 0.0);
     
     /* Initialize the valid buffer: */
     validBuffer.assign(totalPixels, initialValue);
@@ -229,30 +224,26 @@ void KinectGrabber::threadedFunction() {
             gotFirstFrameAfterOpen = true;
             lastFrameTime = now;
             kinectStalled.store(false);
+            newFrame.store(true);
             {
                 std::lock_guard<std::mutex> lock(rawDepthLock);
                 kinectDepthImage = kinect.getRawDepthPixels();
             }
             filter();
-            filteredframe.setImageType(OF_IMAGE_GRAYSCALE);
             updateGradientField();
 
             const bool needColor = colorEnabled.load();
-            if (needColor) {
-                kinectColorImage.setFromPixels(kinect.getPixels());
-            }
-
             if (storedframes.load() == 0)
             {
-                // Claim the frame slot and publish auxiliary channels before filtered,
-                // because the main thread consumes filtered first and then clears storedframes.
-                storedframes.store(1);
-                gradient.send(gradField);
+                KinectFrame frame;
+                frame.filtered = filteredframe;
                 if (needColor) {
-                    colored.send(kinectColorImage.getPixels());
+                    frame.colored = kinect.getPixels();
+                    frame.hasColor = frame.colored.isAllocated();
                 }
-                // Send explicit copy last so dependent channels are already queued.
-                filtered.send(filteredframe);
+                frame.gradient = gradField;
+                storedframes.store(1);
+                frames.send(std::move(frame));
             }
         } else {
             // Watchdog: allow extra startup time for K4W 1473 firmware upload, then recover on stalls
@@ -288,28 +279,54 @@ void KinectGrabber::performInThread(std::function<void(KinectGrabber&)> action) 
 
 void KinectGrabber::filter()
 {
-	if (bufferInitiated && numAveragingSlots < 2)
+	const size_t expectedPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+	if (!bufferInitiated || !kinectDepthImage.isAllocated() || kinectDepthImage.size() < expectedPixels ||
+	    !filteredframe.isAllocated() || filteredframe.size() < expectedPixels)
 	{
-		// Just copy raw kinect data
+		return;
+	}
+
+	if (numAveragingSlots < 2)
+	{
 		const RawDepth* inputFramePtr = static_cast<const RawDepth*>(kinectDepthImage.getData());
 		float* filteredFramePtr = filteredframe.getData();
-		if (!inputFramePtr || !filteredFramePtr) return;
+		float* validBufferPtr = validBuffer.data();
+		if (!inputFramePtr || !filteredFramePtr || validBuffer.size() < expectedPixels) return;
 
 		inputFramePtr += minY*width;  // We only scan kinect ROI
 		filteredFramePtr += minY*width;
+		validBufferPtr += minY*width;
 
 		for (unsigned int y = minY; y < static_cast<unsigned int>(maxY); ++y)
 		{
 			inputFramePtr += minX;
 			filteredFramePtr += minX;
+			validBufferPtr += minX;
 
-			for (unsigned int x = minX; x < static_cast<unsigned int>(maxX); ++x, ++inputFramePtr, ++filteredFramePtr)
+			for (unsigned int x = minX; x < static_cast<unsigned int>(maxX); ++x, ++inputFramePtr, ++filteredFramePtr, ++validBufferPtr)
 			{
 				float newVal = static_cast<float>(*inputFramePtr);
-				*filteredFramePtr = newVal;
+				if (newVal > maxOffset && newVal < initialValue)
+				{
+					*filteredFramePtr = *validBufferPtr = newVal;
+				}
+				else
+				{
+					*filteredFramePtr = *validBufferPtr;
+				}
 			}
 			inputFramePtr += width - maxX;
 			filteredFramePtr += width - maxX;
+			validBufferPtr += width - maxX;
+		}
+
+		if (!firstImageReady.load())
+		{
+			currentInitFrame++;
+			if (currentInitFrame >= 1)
+			{
+				firstImageReady.store(true);
+			}
 		}
 
 		if (doInPaint)
@@ -322,14 +339,14 @@ void KinectGrabber::filter()
 			applySpaceFilter();
 		}
 	}
-	else if (bufferInitiated)
+	else
     {
         const RawDepth* inputFramePtr = static_cast<const RawDepth*>(kinectDepthImage.getData());
         float* filteredFramePtr = filteredframe.getData();
         if (!inputFramePtr || !filteredFramePtr || averagingBuffer.empty() || statBuffer.empty() || validBuffer.empty()) return;
 
         float* averagingBufferPtr = averagingBuffer.data() + static_cast<size_t>(averagingSlotIndex) * height * width;
-        float* statBufferPtr = statBuffer.data();
+        double* statBufferPtr = statBuffer.data();
         float* validBufferPtr = validBuffer.data();
         
         inputFramePtr += minY*width;  // We only scan kinect ROI
@@ -347,25 +364,26 @@ void KinectGrabber::filter()
             filteredFramePtr += minX;
             for(unsigned int x=minX ; x<static_cast<unsigned int>(maxX) ; ++x,++inputFramePtr,++averagingBufferPtr,statBufferPtr+=3,++validBufferPtr,++filteredFramePtr)
             {
-                float newVal = static_cast<float>(*inputFramePtr);
-                float oldVal = *averagingBufferPtr;
+                const double newValD = static_cast<double>(*inputFramePtr);
+                const float newVal = static_cast<float>(newValD);
+                const float oldVal = *averagingBufferPtr;
                 
-				if(newVal > maxOffset)//we are under the ceiling plane
+				if(newVal > maxOffset && newVal < initialValue)//we are under the ceiling plane and valid depth
                 {
                     *averagingBufferPtr = newVal; // Store the value
                     bool didBigChangeReset = false;
-                    if (followBigChange && statBufferPtr[0] > 0){ // Follow big changes
-                        float oldFiltered = statBufferPtr[1]/statBufferPtr[0]; // Compare newVal with average
-                        if(oldFiltered-newVal >= bigChange || newVal-oldFiltered >= bigChange)
+                    if (followBigChange && statBufferPtr[0] > 0.0){ // Follow big changes
+                        const double oldFiltered = statBufferPtr[1]/statBufferPtr[0]; // Compare newVal with average
+                        if(oldFiltered-newValD >= bigChange || newValD-oldFiltered >= bigChange)
                         {
                             float* aaveragingBufferPtr;
                             for (int i = 0; i < numAveragingSlots; i++){ // update all averaging slots
                                 aaveragingBufferPtr = averagingBuffer.data() + static_cast<size_t>(i)*height*width + y*width +x;
                                 *aaveragingBufferPtr = newVal;
                             }
-                            statBufferPtr[0] = static_cast<float>(numAveragingSlots); //Update statistics
-                            statBufferPtr[1] = newVal*numAveragingSlots;
-                            statBufferPtr[2] = newVal*newVal*numAveragingSlots;
+                            statBufferPtr[0] = static_cast<double>(numAveragingSlots); //Update statistics
+                            statBufferPtr[1] = newValD*numAveragingSlots;
+                            statBufferPtr[2] = newValD*newValD*numAveragingSlots;
                             didBigChangeReset = true;
                         }
                     }
@@ -373,31 +391,29 @@ void KinectGrabber::filter()
                     {
                         /* Update the pixel's statistics: */
                         ++statBufferPtr[0]; // Number of valid samples
-                        statBufferPtr[1] += newVal; // Sum of valid samples
-                        statBufferPtr[2] += newVal*newVal; // Sum of squares of valid samples
+                        statBufferPtr[1] += newValD; // Sum of valid samples
+                        statBufferPtr[2] += newValD*newValD; // Sum of squares of valid samples
                         
-                        /* Check if the previous value in the averaging buffer was not initiated */
+                        /* Check if the previous value in the averaging buffer was initiated */
                         if(oldVal != initialValue)
                         {
+                            const double oldValD = static_cast<double>(oldVal);
                             --statBufferPtr[0]; // Number of valid samples
-                            statBufferPtr[1] -= oldVal; // Sum of valid samples
-                            statBufferPtr[2] -= oldVal * oldVal; // Sum of squares of valid samples
+                            statBufferPtr[1] -= oldValD; // Sum of valid samples
+                            statBufferPtr[2] -= oldValD * oldValD; // Sum of squares of valid samples
                         }
                     }
                 }
                 // Check if the pixel is "stable": */
-                if(statBufferPtr[0] >= minNumSamples &&
-                   statBufferPtr[2]*statBufferPtr[0] <= maxVariance*statBufferPtr[0]*statBufferPtr[0] + statBufferPtr[1]*statBufferPtr[1])
+                if(statBufferPtr[0] >= static_cast<double>(minNumSamples) &&
+                   statBufferPtr[2]*statBufferPtr[0] <= static_cast<double>(maxVariance)*statBufferPtr[0]*statBufferPtr[0] + statBufferPtr[1]*statBufferPtr[1])
                 {
                     /* Check if the new running mean is outside the previous value's envelope: */
-                    float newFiltered = statBufferPtr[1]/statBufferPtr[0];
+                    const float newFiltered = static_cast<float>(statBufferPtr[1]/statBufferPtr[0]);
                     if(std::abs(newFiltered-*validBufferPtr) >= hysteresis)
                     {
                         /* Set the output pixel value to the depth-corrected running mean: */
-                        *filteredFramePtr = *validBufferPtr = newFiltered;
-                    } else {
-                        /* Leave the pixel at its previous value: */
-                        *filteredFramePtr = *validBufferPtr;
+                        *validBufferPtr = newFiltered;
                     }
                 }
                 *filteredFramePtr = *validBufferPtr;
@@ -442,22 +458,6 @@ void KinectGrabber::setFullFrameFiltering(bool ff, ofRectangle ROI)
 	else 
 	{
 		setKinectROI(ROI);
-		float *data = filteredframe.getData();
-		if (!data) return;
-
-		// Clear all pixels outside ROI
-		for (unsigned int y = 0; y < height; y++)
-		{
-			for (unsigned int x = 0; x < width; x++)
-			{
-				if (static_cast<int>(y) < minY || static_cast<int>(y) >= maxY || static_cast<int>(x) < minX || static_cast<int>(x) >= maxX)
-				{
-					int idx = y * width + x;
-					data[idx] = 0;
-				}
-			}
-		}
-
 	}
 }
 
@@ -560,11 +560,17 @@ void KinectGrabber::updateGradientField()
                         gy+=filteredFramePtr[ind]-filteredFramePtr[ind+(gradFieldresolution-1)*width];
                     }
                 }
-                if (gvx !=0 && gvy !=0)
+                if (gvx != 0 && gvy != 0)
+                {
                     gradField[y*gradFieldcols+x]=ofVec2f(gx/gradFieldresolution/gvx, gy/gradFieldresolution/gvy);
-                if (gradField[y*gradFieldcols+x].length() > maxgradfield){
-                    gradField[y*gradFieldcols+x].scale(maxgradfield);
-                    lgth+=1;
+                    if (gradField[y*gradFieldcols+x].length() > maxgradfield){
+                        gradField[y*gradFieldcols+x].scale(maxgradfield);
+                        lgth+=1;
+                    }
+                }
+                else
+                {
+                    gradField[y*gradFieldcols+x] = ofVec2f(0);
                 }
             } else {
                 gradField[y*gradFieldcols+x] = ofVec2f(0);
@@ -610,6 +616,12 @@ void KinectGrabber::applySimpleOutlierInpainting()
 {
 	float *data = filteredframe.getData();
 	if (!data) return;
+	const size_t expectedPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
+	if (filteredframe.size() < expectedPixels) return;
+
+	// Copy to scratch buffer so inpainting does not smear asymmetrically down-right
+	inpaintScratch.assign(data, data + expectedPixels);
+	const float* srcData = inpaintScratch.data();
 
 	// Estimate overall average inside ROI
 	int samples = 0;
@@ -619,7 +631,7 @@ void KinectGrabber::applySimpleOutlierInpainting()
 		for (int x = minX; x < maxX; x++)
 		{
 			int idx = y * width + x;
-			float val = data[idx];
+			float val = srcData[idx];
 			if (val != 0 && val != initialValue)
 			{
 				samples++;
@@ -636,17 +648,17 @@ void KinectGrabber::applySimpleOutlierInpainting()
 
 	setToLocalAvg = 0;
 	setToGlobalAvg = 0;
-	// Filter ROI
-	for (unsigned int y = static_cast<unsigned int>(std::max<int>(0, minY - 2)); y < static_cast<unsigned int>(std::min<int>(static_cast<int>(height), maxY + 2)); y++)
+	// Filter strictly within ROI (minX..maxX, minY..maxY already includes ±2px shader padding)
+	for (int y = minY; y < maxY; y++)
 	{
-		for (unsigned int x = static_cast<unsigned int>(std::max<int>(0, minX - 2)); x < static_cast<unsigned int>(std::min<int>(static_cast<int>(width), maxX + 2)); x++)
+		for (int x = minX; x < maxX; x++)
 		{
 			int idx = y * width + x;
-			float val = data[idx];
+			float val = srcData[idx];
 
 			if (val == 0 || val == initialValue)
 			{
-				float newval = findInpaintValue(data, static_cast<int>(x), static_cast<int>(y));
+				float newval = findInpaintValue(const_cast<float*>(srcData), x, y);
 				if (newval == 0)
 				{
 					newval = static_cast<float>(ROIAverageValue);
@@ -733,9 +745,9 @@ float KinectGrabber::getValidBuffer(int x, int y){
     return validBuffer[static_cast<size_t>(x) + static_cast<size_t>(y) * width];
 }
 
-ofMatrix4x4 KinectGrabber::computeWorldMatrix() {
+ofMatrix4x4 KinectGrabber::computeWorldMatrix(bool opened) {
 	auto mat = ofMatrix4x4();
-	if (kinectOpened.load()) {
+	if (opened) {
 		ofVec3f a = kinect.getWorldCoordinateAt(0, 0, 1);// Trick to access kinect internal parameters without having to modify ofxKinect
 		ofVec3f b = kinect.getWorldCoordinateAt(1, 1, 1);
 		ofLogVerbose("kinectGrabber") << "computeWorldMatrix(): Computing kinect world matrix";

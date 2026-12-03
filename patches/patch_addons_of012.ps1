@@ -9,15 +9,48 @@ if (-not $AddonsDir -or -not (Test-Path $AddonsDir)) {
     exit 1
 }
 
+$AddonsDir = (Resolve-Path $AddonsDir).Path.TrimEnd('\', '/')
 Write-Host "==> Patching addons in: $AddonsDir"
+
+foreach ($expected in @("ofxCv", "ofxDatGui", "ofxModal", "ofxParagraph", "ofxKinect")) {
+    if (-not (Test-Path (Join-Path $AddonsDir $expected))) {
+        Write-Warning "Expected addon not found: $expected in $AddonsDir"
+    }
+}
+
+function Insert-IncludeLine([string]$Text, [string]$HeaderLine) {
+    if ($Text.Contains($HeaderLine)) {
+        return $Text
+    }
+    $nl = if ($Text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $lines = [System.Collections.Generic.List[string]]($Text -split "`r?`n", -1)
+    $insertIdx = 0
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $trimmed = $lines[$i].Trim()
+        if ($trimmed.StartsWith("#pragma once")) {
+            $insertIdx = $i + 1
+            break
+        }
+        if ($trimmed.StartsWith("#ifndef ") -and ($i + 1 -lt $lines.Count) -and $lines[$i + 1].Trim().StartsWith("#define ")) {
+            $insertIdx = $i + 2
+            break
+        }
+        if ($trimmed.StartsWith("#include ")) {
+            $insertIdx = $i
+            break
+        }
+    }
+    $lines.Insert($insertIdx, $HeaderLine)
+    return ($lines -join $nl)
+}
 
 # 1. ofxKinect: open FREENECT_DEVICE_CAMERA only (fixes K4W Model 1473)
 $kinectCpp = Join-Path $AddonsDir "ofxKinect\src\ofxKinect.cpp"
 if (Test-Path $kinectCpp) {
-    $content = Get-Content $kinectCpp -Raw
+    $content = [System.IO.File]::ReadAllText($kinectCpp, [System.Text.Encoding]::UTF8)
     $updated = $content.Replace("FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA", "FREENECT_DEVICE_CAMERA")
     if ($updated -ne $content) {
-        Set-Content -Path $kinectCpp -Value $updated -NoNewline
+        [System.IO.File]::WriteAllText($kinectCpp, $updated, (New-Object System.Text.UTF8Encoding($false)))
         Write-Host "[OK] ofxKinect patched (FREENECT_DEVICE_CAMERA)"
     }
 }
@@ -25,10 +58,10 @@ if (Test-Path $kinectCpp) {
 # 2. ofxCv: C++20 forbids template-id on constructor declaration Tracker<T>()
 $trackerH = Join-Path $AddonsDir "ofxCv\libs\ofxCv\include\ofxCv\Tracker.h"
 if (Test-Path $trackerH) {
-    $content = Get-Content $trackerH -Raw
+    $content = [System.IO.File]::ReadAllText($trackerH, [System.Text.Encoding]::UTF8)
     $updated = $content.Replace("Tracker<T>()", "Tracker()")
     if ($updated -ne $content) {
-        Set-Content -Path $trackerH -Value $updated -NoNewline
+        [System.IO.File]::WriteAllText($trackerH, $updated, (New-Object System.Text.UTF8Encoding($false)))
         Write-Host "[OK] ofxCv Tracker.h patched (Tracker())"
     }
 }
@@ -38,43 +71,40 @@ foreach ($addon in @("ofxDatGui", "ofxModal", "ofxParagraph")) {
     $srcDir = Join-Path $AddonsDir "$addon\src"
     if (-not (Test-Path $srcDir)) { continue }
     Get-ChildItem -Path $srcDir -Recurse -Include *.h,*.hpp,*.cpp | ForEach-Object {
-        $orig = Get-Content $_.FullName -Raw
+        $orig = [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8)
         $text = $orig
 
         if ($text -match '(?<!std::)\b(unique_ptr|make_unique)\s*<') {
             $text = [regex]::Replace($text, '(?<!std::)\b(unique_ptr|make_unique)\s*<', 'std::$1<')
-            if (($_.Extension -in ".h",".hpp") -and ($text -notmatch '#include <memory>')) {
-                $text = "#include <memory>`r`n" + $text
-            }
+            $text = Insert-IncludeLine $text "#include <memory>"
         }
 
         if ($text -match '(?<!std::)\bsetprecision\s*\(') {
             $text = [regex]::Replace($text, '(?<!std::)\bsetprecision\s*\(', 'std::setprecision(')
-            if ($text -notmatch '#include <iomanip>') {
-                $text = "#include <iomanip>`r`n" + $text
-            }
+            $text = Insert-IncludeLine $text "#include <iomanip>"
         }
 
         if ($_.Name -eq "ofxDatGuiTextInputField.h") {
-            $text = [regex]::Replace($text, '(?<!std::)\b(min|max)\(', 'std::$1(')
-            if ($text -notmatch '#include <algorithm>') {
-                $text = "#include <algorithm>`r`n" + $text
-            }
+            $text = [regex]::Replace($text, '(?<!std::)(?<![.>])\b(min|max)\(', 'std::$1(')
+            $text = Insert-IncludeLine $text "#include <algorithm>"
         }
 
         if ($text -ne $orig) {
-            Set-Content -Path $_.FullName -Value $text -NoNewline
-            Write-Host "[OK] patched $($_.FullName.Substring($AddonsDir.Length + 1))"
+            [System.IO.File]::WriteAllText($_.FullName, $text, (New-Object System.Text.UTF8Encoding($false)))
+            $rel = $_.FullName.Substring($AddonsDir.Length + 1)
+            Write-Host "[OK] patched $rel"
         }
     }
 }
 
 # 4. ofxModal: Fix OF 0.12.1 animation tick calculation when ofGetFrameRate() == 0 during setup(),
-# prevent division-by-zero / INT_MIN off-screen modals, clean up windowResized listener,
-# and allow immediate show() while an older modal is fading out.
+# prevent division-by-zero / INT_MIN off-screen modals, clean up all 5 event listeners with exact
+# OF_EVENT_ORDER_AFTER_APP + 9999 priority, and allow immediate show() while an older modal is fading out.
 $modalCpp = Join-Path $AddonsDir "ofxModal\src\ofxModalWindow.cpp"
-if (Test-Path $modalCpp) {
-    $origModal = Get-Content $modalCpp -Raw
+if (-not (Test-Path $modalCpp)) {
+    Write-Warning "ofxModalWindow.cpp not found at $modalCpp"
+} else {
+    $origModal = [System.IO.File]::ReadAllText($modalCpp, [System.Text.Encoding]::UTF8)
     $newline = if ($origModal.Contains("`r`n")) { "`r`n" } else { "`n" }
     $norm = $origModal.Replace("`r`n", "`n")
     $text = $norm
@@ -98,8 +128,12 @@ if (Test-Path $modalCpp) {
     mCancelable = true;
     mCloseButton.mouseOver = false;
 "@.Replace("`r`n", "`n")
-    if (-not $text.Contains("mAnimation.tTicks = 6;") -and $text.Contains($oldCtor)) {
-        $text = $text.Replace($oldCtor, $newCtor)
+    if (-not $text.Contains("mAnimation.tTicks = 6;")) {
+        if ($text.Contains($oldCtor)) {
+            $text = $text.Replace($oldCtor, $newCtor)
+        } else {
+            Write-Warning "ofxModalWindow.cpp constructor block did not match"
+        }
     }
 
     $oldSetTheme = "    mAnimation.tTicks = theme->animation.speed * ofGetFrameRate();"
@@ -113,8 +147,12 @@ if (Test-Path $modalCpp) {
     }
     mAnimation.tTicks = std::max(1, static_cast<int>(std::round(theme->animation.speed * modalFps)));
 "@.Replace("`r`n", "`n")
-    if (-not $text.Contains("modalFps = ofGetTargetFrameRate();") -and $text.Contains($oldSetTheme)) {
-        $text = $text.Replace($oldSetTheme, $newSetTheme)
+    if (-not $text.Contains("modalFps = ofGetTargetFrameRate();")) {
+        if ($text.Contains($oldSetTheme)) {
+            $text = $text.Replace($oldSetTheme, $newSetTheme)
+        } else {
+            Write-Warning "ofxModalWindow.cpp setTheme block did not match"
+        }
     }
 
     $oldShow = @"
@@ -144,11 +182,11 @@ void ofxModalWindow::show()
         closing->mState = HIDDEN;
         closing->mVisible = false;
         activeModal = nullptr;
-        ofRemoveListener(ofEvents().draw, closing, &ofxModalWindow::onDraw);
-        ofRemoveListener(ofEvents().update, closing, &ofxModalWindow::onUpdate);
-        ofRemoveListener(ofEvents().mouseMoved, closing, &ofxModalWindow::onMouseMove);
-        ofRemoveListener(ofEvents().mousePressed, closing, &ofxModalWindow::onMousePress);
-        ofRemoveListener(ofEvents().windowResized, closing, &ofxModalWindow::onWindowResize);
+        ofRemoveListener(ofEvents().draw, closing, &ofxModalWindow::onDraw, OF_EVENT_ORDER_AFTER_APP + 9999);
+        ofRemoveListener(ofEvents().update, closing, &ofxModalWindow::onUpdate, OF_EVENT_ORDER_AFTER_APP + 9999);
+        ofRemoveListener(ofEvents().mouseMoved, closing, &ofxModalWindow::onMouseMove, OF_EVENT_ORDER_AFTER_APP + 9999);
+        ofRemoveListener(ofEvents().mousePressed, closing, &ofxModalWindow::onMousePress, OF_EVENT_ORDER_AFTER_APP + 9999);
+        ofRemoveListener(ofEvents().windowResized, closing, &ofxModalWindow::onWindowResize, OF_EVENT_ORDER_AFTER_APP + 9999);
         closing->dispatchCallbacks(ofxModalEvent::HIDDEN);
     }
 // ensure we never show two at the same time //
@@ -176,6 +214,8 @@ void ofxModalWindow::show()
 "@.Replace("`r`n", "`n")
     if ($text.Contains($oldShow)) {
         $text = $text.Replace($oldShow, $newShow)
+    } elseif (-not $text.Contains("closing->dispatchCallbacks(ofxModalEvent::HIDDEN);")) {
+        Write-Warning "ofxModalWindow.cpp show() block did not match"
     }
 
     $oldAnimate = @"
@@ -229,13 +269,14 @@ void ofxModalWindow::animate()
             dispatchCallbacks(ofxModalEvent::SHOWN);
         }   else if (mState == FADING_OUT){
             mState = HIDDEN;
+            mVisible = false;
         // modal is closed, ok to show another one now //
             activeModal = nullptr;
-            ofRemoveListener(ofEvents().draw, this, &ofxModalWindow::onDraw);
-            ofRemoveListener(ofEvents().update, this, &ofxModalWindow::onUpdate);
-            ofRemoveListener(ofEvents().mouseMoved, this, &ofxModalWindow::onMouseMove);
-            ofRemoveListener(ofEvents().mousePressed, this, &ofxModalWindow::onMousePress);
-            ofRemoveListener(ofEvents().windowResized, this, &ofxModalWindow::onWindowResize);
+            ofRemoveListener(ofEvents().draw, this, &ofxModalWindow::onDraw, OF_EVENT_ORDER_AFTER_APP + 9999);
+            ofRemoveListener(ofEvents().update, this, &ofxModalWindow::onUpdate, OF_EVENT_ORDER_AFTER_APP + 9999);
+            ofRemoveListener(ofEvents().mouseMoved, this, &ofxModalWindow::onMouseMove, OF_EVENT_ORDER_AFTER_APP + 9999);
+            ofRemoveListener(ofEvents().mousePressed, this, &ofxModalWindow::onMousePress, OF_EVENT_ORDER_AFTER_APP + 9999);
+            ofRemoveListener(ofEvents().windowResized, this, &ofxModalWindow::onWindowResize, OF_EVENT_ORDER_AFTER_APP + 9999);
             dispatchCallbacks(ofxModalEvent::HIDDEN);
         }
     }
@@ -245,10 +286,23 @@ void ofxModalWindow::animate()
 "@.Replace("`r`n", "`n")
     if ($text.Contains($oldAnimate)) {
         $text = $text.Replace($oldAnimate, $newAnimate)
+    } elseif (-not $text.Contains("const int totalTicks = std::max(1, mAnimation.tTicks);")) {
+        Write-Warning "ofxModalWindow.cpp animate() block did not match"
     }
 
+    # Idempotent upgrade for previously-patched ofxModalWindow.cpp files missing priority or mVisible = false
+    $text = [regex]::Replace(
+        $text,
+        'ofRemoveListener\((ofEvents\(\)\.\w+,\s*\w+,\s*&ofxModalWindow::\w+)\);',
+        'ofRemoveListener($1, OF_EVENT_ORDER_AFTER_APP + 9999);'
+    )
+    $text = $text.Replace(
+        "        }   else if (mState == FADING_OUT){`n            mState = HIDDEN;`n        // modal is closed",
+        "        }   else if (mState == FADING_OUT){`n            mState = HIDDEN;`n            mVisible = false;`n        // modal is closed"
+    )
+
     if ($text -ne $norm) {
-        Set-Content -Path $modalCpp -Value $text.Replace("`n", $newline) -NoNewline
+        [System.IO.File]::WriteAllText($modalCpp, $text.Replace("`n", $newline), (New-Object System.Text.UTF8Encoding($false)))
         Write-Host "[OK] patched ofxModal\src\ofxModalWindow.cpp (animation ticks & lifecycle)"
     }
 }

@@ -54,7 +54,7 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
 
 ## Operating System Instructions
 
-### Windows (Windows 10, Windows 8, Windows 7)
+### Windows (Windows 10 / Windows 11, x64)
 
 #### Prerequisites & Driver Setup:
 1. **Update Video Drivers:** Ensure your GPU graphics drivers are fully updated.
@@ -73,9 +73,9 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
    - On Windows 10 and 11 machines with USB 3.0 ports, it can sometimes be necessary to unplug and re-plug the Kinect USB cable several times after starting the application until the depth feed initializes.
 
 #### Compiling from Source:
-1. Install **openFrameworks 0.12.1** for Visual Studio and clone the required addons (`ofxCv`, `ofxParagraph`, `ofxDatGui`, `ofxModal`) into `OF_ROOT/addons/`.
-2. Run the PowerShell addon patcher (`patches/patch_addons_of012.ps1`) to apply C++17/C++20, OpenCV 4, and K4W Kinect fixes to `OF_ROOT/addons/`.
-3. Regenerate the solution/project files with the **openFrameworks 0.12.1 Project Generator** (required so OpenCV 4 binaries such as `opencv_world4*.lib` are linked instead of legacy pre-generator metadata), or open [Magic-Sand.sln](Magic-Sand.sln) in **Visual Studio 2022** (**x64** platform, toolset `v143`, C++17; `Win32` is unsupported in openFrameworks 0.12.1) after verifying OpenCV 4 library links.
+1. Install **openFrameworks 0.12.1** for Visual Studio and clone the pinned addon commits into `OF_ROOT/addons/`: `ofxCv` (`209a3986`), `ofxParagraph` (`41dbfd2e`), `ofxDatGui` (`0c2230af`), and `ofxModal` (`71bfaa28`).
+2. Run the PowerShell addon patcher (`patches/patch_addons_of012.ps1`) to apply C++20, OpenCV 4, and K4W Kinect fixes to `OF_ROOT/addons/`.
+3. Run the **openFrameworks 0.12.1 Project Generator -> Update** targeting this folder (required so OpenCV 4 binaries such as `opencv_world4*.lib` are resolved), then open [Magic-Sand.sln](Magic-Sand.sln) in **Visual Studio 2022** (**x64** platform, toolset `v143`, **C++20**; `Win32` is unsupported in openFrameworks 0.12.1).
 
 *Note on Data Persistence:* If Magic Sand is installed into a read-only location (such as `Program Files`), mutable settings and calibration files are automatically redirected to `%APPDATA%\Magic-Sand\data\`.
 
@@ -86,12 +86,12 @@ Operates on a computer connected to a home cinema projector and a Kinect sensor.
 #### Quick Start:
 1. Download the Magic Sand pre-built release for macOS and extract it anywhere on your system.
 2. Connect your Kinect (with AC power) and projector.
-3. Launch `Magic Sand.app`.
+3. Launch `Magic-Sand.app`.
 
 *Note on Data Persistence:* If the `.app` bundle's `data/` directory is read-only (e.g., `/Applications` or App Translocation), mutable settings and calibration files are automatically stored in `~/Library/Application Support/Magic-Sand/data/`.
 
 #### Compiling from Source:
-- Run `patches/patch_addons_of012.sh <OF_ROOT>/addons` and regenerate [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) with the **openFrameworks 0.12.1 Project Generator** (required to update legacy OpenCV 2.4 / libusb library paths to OF 0.12.1 OpenCV 4 and macOS `10.15+` / Apple Silicon / Universal C++17 targets).
+- Clone the pinned addons (`ofxCv` `209a3986`, `ofxParagraph` `41dbfd2e`, `ofxDatGui` `0c2230af`, `ofxModal` `71bfaa28`), run `patches/patch_addons_of012.sh <OF_ROOT>/addons`, and run **openFrameworks 0.12.1 Project Generator -> Update** on [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) (to link OF 0.12.1 OpenCV 4 and `libusb-1.0` binaries alongside the updated macOS `10.15+` / **C++20** project metadata).
 - Grant camera permissions when prompted under **System Settings > Privacy & Security > Camera** (`NSCameraUsageDescription` is included in `openFrameworks-Info.plist`).
 
 ---
@@ -104,6 +104,7 @@ This repository provides a modern **AppImage** pipeline (`./build_linux.sh`) bui
 - **glibc >= 2.35** (Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch Linux or derivatives).
 - Host **`libusb-1.0-0`** installed (`sudo apt install libusb-1.0-0`).
 - **`libfuse2`** to execute the AppImage directly, or run with `--appimage-extract-and-run` on systems without FUSE.
+- **`libgomp1`** (Debian/Ubuntu) or **`gcc-libs`** (Arch) for the host OpenMP runtime (purged from the AppImage to avoid host GCC/Mesa conflicts).
 
 #### 1. Running via Standalone AppImage:
 ```bash
@@ -135,7 +136,7 @@ Because AppImage mounts a read-only filesystem (SquashFS), configuration files a
 - **Default:** `~/Magic-Sand/data/`
 - **Portable Mode:** If a folder named `data` or `Magic-Sand-Data` is located next to the AppImage file, that directory is used instead.
 
-Engine assets (`shaders/`, `shadersGL2/`, `shadersGL3/`, `ofxbraitsch/`, `*.ttf`) are automatically refreshed on AppImage updates, while all calibration files (`calibration.xml`), projector settings, custom colormaps, and high scores are preserved across sessions.
+Engine assets (`shaders/`, `ofxbraitsch/`, `*.ttf`) are automatically refreshed on AppImage updates, while all calibration files (`calibration.xml`), projector settings, custom colormaps, and high scores are preserved across sessions.
 
 #### 4. Linux Graphics Compatibility (NVIDIA / Intel / AMD):
 - **Intel & AMD (Mesa / Gallium):** Full native support on X11 and XWayland.
@@ -214,8 +215,9 @@ All interactive game modes, debugging routines, and snapshot tools can be trigge
 | <kbd>m</kbd> | `RUNNING` Mode | Starts the **Animals and their Mothers** cooperative pathfinding game (when *Shape an Island* is idle). |
 | <kbd>c</kbd> | Any State | **Color Snapshot:** Captures and saves the current Kinect RGB camera frame to disk. |
 | <kbd>d</kbd> | Any State | **Depth Snapshot:** Captures and saves the current filtered Kinect depth frame to disk. |
-| <kbd>t</kbd> | Any State | **Real-Time Test:** Launches real-time contour and landmark matching evaluation (`RealTimeTestMe`). |
-| <kbd>w</kbd> | Any State | **Debug Test:** Runs offline contour and landmark matching test routines (`DebugTestMe`). |
+| <kbd>t</kbd> | `RUNNING` Mode (Idle) | **Real-Time Test:** Launches real-time contour and landmark matching evaluation (`RealTimeTestMe`) when games are idle. |
+| <kbd>w</kbd> | `RUNNING` Mode (Idle) | **Debug Test:** Runs offline contour and landmark matching test routines (`DebugTestMe`) when games are idle. |
+| <kbd>F11</kbd> | Any Window | **Projector Fullscreen:** Toggles borderless fullscreen on the projector window (useful on single-monitor or Wayland setups). |
 
 ---
 
@@ -432,10 +434,10 @@ This project is licensed under the **GNU General Public License v2.0 (GPL-2.0)**
 - Upgraded codebase from openFrameworks 0.9.3 to **openFrameworks 0.12.1** (C++17/C++20, GLFW 3.3, OpenGL 3.2 Core GLSL 150 with `--gl2` fallback, `pugixml` `ofXml`, and OpenCV 4).
 - Upgraded Linux AppImage build pipeline to Ubuntu 22.04 with pinned addon SHAs, purged `libgomp`/GL/X11/libstdc++/libusb host libraries, GLVND multi-GPU launcher options (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--wayland`, `--setup-kinect`, `--uninstall-kinect`, `--diagnostics`), and automatic shader/theme/font asset syncing across upgrades.
 - Hardened NVIDIA dual-window stability & Kinect/USB resilience: added OpenGL `GLsync` fences between FBO updates and projector redraws, disabled `__GL_THREADED_OPTIMIZATIONS` by default, eliminated `KinectGrabber` use-after-move, `storedframes` channel publish races, and 100% CPU spin-loops, fixed `applySpaceFilter()` heap overflow and inpainting, added clean `reinitKinect()` + startup/stall watchdog off the main UI thread, PulseAudio/ModemManager udev ignores for K4W audio subdevices, parent USB hub autosuspend disabling, `libusb_set_auto_detach_kernel_driver`, and **128 MB** `usbfs_memory_mb` setup.
-- Performance, precision & packaging improvements: migrated sandbox mesh rendering to `ofVboMesh`, upgraded the contour-line FBO to `GL_R16F` on GL 3.2 Core, optimized island matching (coarse-to-fine 5°/1° search) and Boids flocking, skipped empty FBO clears/draws when idle, fixed calibration resets/modal pauses, `CheckAndNormalizeKinectROI` full-frame bounds, `loadSettings` XML validation, and OOB/leak/div-by-zero bugs across controllers and shaders, added Windows/macOS mutable user data fallback, and updated VS2022 (`x64`, `v143`, C++17) and Xcode (`10.15+`, C++17) metadata (regenerate via OF 0.12.1 Project Generator for OpenCV 4 linking).
+- Performance, precision & packaging improvements: migrated sandbox mesh rendering to `ofVboMesh`, upgraded the contour-line FBO to `GL_R16F` on GL 3.2 Core, replaced thick-line calls with quad ribbons and filled rectangles, optimized island matching (coarse-to-fine 5°/1° search) and Boids flocking, skipped empty FBO clears/draws when idle, fixed modal listeners/fading animations, single-monitor fallback, calibration safety/resets, `CheckAndNormalizeKinectROI` full-frame bounds, `loadSettings` XML validation, scoring/sorting/thread-channel races, and OOB/leak/div-by-zero bugs across controllers and shaders; added cross-platform mutable user data fallback and updated VS2022 (`x64`, `v143`, **C++20**) and Xcode (`10.15+`, **C++20**) metadata (run OF 0.12.1 Project Generator -> Update for OpenCV 4 linking).
 
 ### Modern Linux & Portability Enhancements
-- Added standalone x86_64 AppImage build pipeline with glibc 2.23+ backwards compatibility (on Phase 1 OF 0.9.3 branch `feat/universal-gpu-compat`).
+- Added standalone x86_64 AppImage build pipeline.
 - Added automated `setup_kinect_linux.sh` configuring non-invasive udev rules and persistent USB kernel buffer memory.
 - Added support for mutable user configuration directories (`~/Magic-Sand/data/` and local `./data/`).
 - Added hardware detection for Kinect for Windows v1 (Model 1473) opening `FREENECT_DEVICE_CAMERA` subdevice.

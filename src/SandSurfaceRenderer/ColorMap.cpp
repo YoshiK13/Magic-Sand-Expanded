@@ -55,7 +55,7 @@ bool ColorMap::updateColormap() {
 		//	cout << "paf" << endl;
 
         /* Evaluate the linear segment: */
-        if(r<numEntries)
+        if (r < static_cast<int>(heightMapKeys.size()))
         {
             /* Interpolate linearly: */
             double denom = heightMapKeys[r].height - heightMapKeys[l].height;
@@ -96,7 +96,7 @@ bool ColorMap::setHeightKey(int key, float height){
     }
     heightMapKeys[key].height = height;
     
-    std::sort(heightMapKeys.begin(), heightMapKeys.end());
+    std::stable_sort(heightMapKeys.begin(), heightMapKeys.end());
     
     min = heightMapKeys.front().height;
     max = heightMapKeys.back().height;
@@ -106,7 +106,7 @@ bool ColorMap::setHeightKey(int key, float height){
 bool ColorMap::addKey(ofColor color, float height){
     heightMapKeys.push_back(HeightMapKey(height,color));
     
-    std::sort(heightMapKeys.begin(), heightMapKeys.end());
+    std::stable_sort(heightMapKeys.begin(), heightMapKeys.end());
     
     min = heightMapKeys.front().height;
     max = heightMapKeys.back().height;
@@ -162,6 +162,10 @@ bool ColorMap::loadFile(string filename) {
             settings.pushTag("key", i);
             
             float h = static_cast<float>(settings.getValue("height", 0.0));
+            if (!std::isfinite(h)) {
+                settings.popTag();
+                continue;
+            }
             unsigned char r = static_cast<unsigned char>(ofClamp(settings.getValue("color-r", 0), 0, 255));
             unsigned char g = static_cast<unsigned char>(ofClamp(settings.getValue("color-g", 0), 0, 255));
             unsigned char b = static_cast<unsigned char>(ofClamp(settings.getValue("color-b", 0), 0, 255));
@@ -183,7 +187,7 @@ bool ColorMap::loadFile(string filename) {
     }
 
     heightMapKeys = std::move(loadedKeys);
-    std::sort(heightMapKeys.begin(), heightMapKeys.end());
+    std::stable_sort(heightMapKeys.begin(), heightMapKeys.end());
     min = heightMapKeys.front().height;
     max = heightMapKeys.back().height;
     
@@ -221,7 +225,6 @@ bool ColorMap::saveFile(string filename) {
 bool ColorMap::createFile(string filename) {
     heightMapKeys.clear();
     
-    int numKeys;
     {
         heightMapKeys.push_back( HeightMapKey(-220.0,ofColor(0, 0,  0)));
         heightMapKeys.push_back( HeightMapKey(-200.0,ofColor(0, 0,  80)));

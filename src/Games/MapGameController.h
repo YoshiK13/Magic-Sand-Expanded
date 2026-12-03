@@ -43,9 +43,10 @@ class CMapGameController : public BaseGameController
 		void setup(std::shared_ptr<KinectProjector> const& k);
 		void update();
 
-		void PlayAndShowCountDown(int resultTime);
+		void PlayAndShowCountDown(float resultTime);
 
 		virtual void drawMainWindow(float x, float y, float width, float height) override;
+		virtual bool shouldDrawHUD() override { return !isIdle() || ShowScore; }
 
 		bool StartGame();
 
@@ -142,6 +143,7 @@ class CMapGameController : public BaseGameController
 
 		//std::vector<std::vector<ofVec2f> > MatchResultContours;
 		std::vector<ofVec2f> MatchResultContours;
+		ofMesh matchContourMesh;
 
 		bool doShowMatchResultContourLines;
 
@@ -173,8 +175,12 @@ class CMapGameController : public BaseGameController
 
 		// State variables
 		bool ShowScore;
+		bool islandNameRevealed;
+		bool pendingStopAfterWarning;
+		int lastCountdownDisplayed;
 		float LastTimeEvent;
 		float ButtonPressTime;
+		cv::Rect lastSafeROI;
 
 		enum eGameState
 		{

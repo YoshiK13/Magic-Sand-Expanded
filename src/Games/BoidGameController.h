@@ -52,14 +52,16 @@ class CBoidGameController : public BaseGameController
 
 		void setKinectRes(ofVec2f& KR);
 
-		void setKinectROI(ofRectangle &KROI);
-
 		// Should debug files be dumped
 		void setDebug(bool flag);
 
 		void setupGui();
 
-		bool isIdle();
+		void setGuiInteractive(bool interactive) { guiInteractive = interactive; }
+
+		virtual void setKinectROI(ofRectangle &KROI) override;
+
+		virtual bool isIdle() override;
 
 	protected:
 		virtual void drawScene() override;
@@ -72,10 +74,11 @@ class CBoidGameController : public BaseGameController
 		void onToggleEvent(ofxDatGuiToggleEvent e);
 		void onSliderEvent(ofxDatGuiSliderEvent e);
 		void UpdateGUI();
+		void updateSeekMotherModeState();
 
 		void updateBOIDS();
 
-		void PlayAndShowCountDown(int resultTime);
+		void PlayAndShowCountDown(float resultTime);
 
 		void DrawScoresOnFBO();
 
@@ -100,6 +103,9 @@ class CBoidGameController : public BaseGameController
 		// Should the boids be drawn flipped
 		// Depending on the direction of the Kinect
 		bool doFlippedDrawing;
+		bool lastProjectionFlipped;
+		bool guiInteractive;
+		bool seekMotherModeActive;
 
 		float LastTimeEvent;
 
@@ -136,6 +142,7 @@ class CBoidGameController : public BaseGameController
 		void drawMotherFish();
 		void drawMotherRabbit();
 		bool hasAnyVehicles() const;
+		void clearAllAnimals();
 
 		// FBos
 		ofFbo fboVehicles;

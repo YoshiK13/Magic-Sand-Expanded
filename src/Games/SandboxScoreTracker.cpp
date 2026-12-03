@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #include "SandboxScoreTracker.h"
 
 #include <algorithm>
+#include <iomanip>
 #include <iostream>
 #include <fstream>
 #include <numeric>
@@ -42,33 +43,36 @@ std::string CSandboxScoreTracker::GetDateTimeString()
 {
 	time_t t = time(0);   // get time now
 	struct tm * now = localtime(&t);
+	if (!now)
+		return "00-00-0000-00-00-00";
 	std::stringstream ss;
-
-	ss << now->tm_mday << '-'
-		<< (now->tm_mon + 1) << '-'
+	ss << std::setfill('0')
+		<< std::setw(2) << now->tm_mday << '-'
+		<< std::setw(2) << (now->tm_mon + 1) << '-'
 		<< (now->tm_year + 1900) << '-'
-		<< now->tm_hour << '-'
-		<< now->tm_min << '-'
-		<< now->tm_sec;
+		<< std::setw(2) << now->tm_hour << '-'
+		<< std::setw(2) << now->tm_min << '-'
+		<< std::setw(2) << now->tm_sec;
 	return ss.str();
 }
 
 
 bool CSandboxScoreTracker::AddScore(int score, std::string &scoreImage)
 {
+	const bool hadScores = !scores.empty();
+	const int prevBest = hadScores ? scores[0] : 0;
 	wasHiScore = false;
 	scores.push_back(score);
 	scoreImages.push_back(scoreImage);
 	std::string scDate = GetDateTimeString();
 	scoreDates.push_back(scDate);
 
-	// slow way to sort
-	int p = scores.size() - 1;
+	// Insertion step keeping parallel vectors aligned (descending)
+	int p = static_cast<int>(scores.size()) - 1;
 	while (p > 0)
 	{
 		if (scores[p - 1] < score)
 		{
-			// Shuffle
 			int ts = scores[p - 1];
 			std::string tt = scoreImages[p - 1];
 			std::string td = scoreDates[p - 1];
@@ -78,10 +82,14 @@ bool CSandboxScoreTracker::AddScore(int score, std::string &scoreImage)
 			scores[p] = ts;
 			scoreImages[p] = tt;
 			scoreDates[p] = td;
+			p--;
 		}
-		p--;
+		else
+		{
+			break;
+		}
 	}
-	if (scores[0] == score)
+	if (score > 0 && (!hadScores || score > prevBest))
 		wasHiScore = true;
 
 	return wasHiScore;
@@ -99,11 +107,15 @@ int CSandboxScoreTracker::getNumberOfScore()
 
 int CSandboxScoreTracker::getScore(int idx)
 {
+	if (idx < 0 || idx >= static_cast<int>(scores.size()))
+		return 0;
 	return scores[idx];
 }
 
 std::string CSandboxScoreTracker::getScoreImage(int idx)
 {
+	if (idx < 0 || idx >= static_cast<int>(scoreImages.size()))
+		return "";
 	return scoreImages[idx];
 }
 
@@ -206,26 +218,19 @@ bool CSandboxScoreTracker::getHighScore(int &score, std::string &fname)
 
 void CSandboxScoreTracker::ResetHighScores(std::string fname)
 {
-
-
-	time_t t = time(0);   // get time now
-	struct tm * now = localtime(&t);
-	std::stringstream ss;
-
-	ss << fname << "_Backup_"
-		<< now->tm_mday << '-'
-		<< (now->tm_mon + 1) << '-'
-		<< (now->tm_year + 1900) << '-'
-		<< now->tm_hour << '-'
-		<< now->tm_min << '-'
-		<< now->tm_sec
-		<< ".txt";
-
-	std::string orgname = fname + ".txt";
-
-	std::rename(orgname.c_str(), ss.str().c_str());
+	std::string resolved = ofToDataPath(fname, true);
+	if (ofFile::doesFileExist(resolved, false))
+	{
+		std::string backupPath = resolved + "_Backup_" + GetDateTimeString() + ".xml";
+		if (std::rename(resolved.c_str(), backupPath.c_str()) != 0)
+		{
+			ofLogWarning("CSandboxScoreTracker") << "ResetHighScores(): could not rename " << resolved;
+		}
+	}
 
 	scoreImages.clear();
+	scoreDates.clear();
 	scores.clear();
+	wasHiScore = false;
 }
 

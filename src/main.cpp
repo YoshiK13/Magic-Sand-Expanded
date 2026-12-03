@@ -29,6 +29,27 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #include <fstream>
 #include <iostream>
 
+static bool canCreateGL32Core() {
+	if (!glfwInit()) {
+		return false;
+	}
+	glfwDefaultWindowHints();
+	glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+	glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 2);
+	glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#ifdef __APPLE__
+	glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GL_TRUE);
+#endif
+	GLFWwindow* probe = glfwCreateWindow(1, 1, "", nullptr, nullptr);
+	const bool ok = (probe != nullptr);
+	if (probe) {
+		glfwDestroyWindow(probe);
+	}
+	glfwDefaultWindowHints();
+	return ok;
+}
+
 const std::string MagicSandVersion = "2.0.0";
 
 bool setWindowDimensions(ofGLFWWindowSettings& settings, int windowsNum) {
@@ -105,9 +126,7 @@ int main(int argc, char* argv[]) {
 		} else {
 			std::cerr << "[Magic-Sand] Warning: OF_DATA_PATH is not an accessible directory: " << envDataPath << std::endl;
 		}
-	}
-#if defined(_WIN32) || defined(__APPLE__)
-	else {
+	} else {
 		std::error_code ec;
 		std::filesystem::path defaultData(ofToDataPath("", true));
 		bool defaultWritable = false;
@@ -138,16 +157,60 @@ int main(int argc, char* argv[]) {
 			if (home && home[0] != '\0') {
 				userDataDir = std::filesystem::path(home) / "Library" / "Application Support" / "Magic-Sand" / "data";
 			}
+#elif defined(__linux__)
+			const char* xdgData = getenv("XDG_DATA_HOME");
+			if (xdgData && xdgData[0] != '\0') {
+				userDataDir = std::filesystem::path(xdgData) / "Magic-Sand" / "data";
+			} else {
+				const char* home = getenv("HOME");
+				if (home && home[0] != '\0') {
+					userDataDir = std::filesystem::path(home) / ".local" / "share" / "Magic-Sand" / "data";
+				}
+			}
 #endif
 			if (!userDataDir.empty()) {
 				std::filesystem::create_directories(userDataDir, ec);
 				if (!ec && std::filesystem::exists(defaultData, ec)) {
+					// Force-refresh immutable engine assets (shaders, GUI theme, fonts) on upgrade
+					for (const char* assetDir : {"shaders", "ofxbraitsch"}) {
+						std::filesystem::path srcAsset = defaultData / assetDir;
+						if (std::filesystem::exists(srcAsset, ec)) {
+							std::filesystem::copy(
+								srcAsset,
+								userDataDir / assetDir,
+								std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing,
+								ec
+							);
+							if (ec) {
+								std::cerr << "[Magic-Sand] Warning: failed to copy asset dir " << assetDir << ": " << ec.message() << std::endl;
+								ec.clear();
+							}
+						}
+					}
+					for (const auto& entry : std::filesystem::directory_iterator(defaultData, ec)) {
+						if (entry.is_regular_file(ec) && entry.path().extension() == ".ttf") {
+							std::filesystem::copy_file(
+								entry.path(),
+								userDataDir / entry.path().filename(),
+								std::filesystem::copy_options::overwrite_existing,
+								ec
+							);
+							if (ec) {
+								std::cerr << "[Magic-Sand] Warning: failed to copy font " << entry.path().filename().string() << ": " << ec.message() << std::endl;
+								ec.clear();
+							}
+						}
+					}
 					std::filesystem::copy(
 						defaultData,
 						userDataDir,
 						std::filesystem::copy_options::recursive | std::filesystem::copy_options::skip_existing,
 						ec
 					);
+					if (ec) {
+						std::cerr << "[Magic-Sand] Warning: failed to copy user data defaults: " << ec.message() << std::endl;
+						ec.clear();
+					}
 				}
 				if (std::filesystem::exists(userDataDir, ec)) {
 					std::string p = ofFilePath::addTrailingSlash(userDataDir.string());
@@ -157,7 +220,11 @@ int main(int argc, char* argv[]) {
 			}
 		}
 	}
-#endif
+
+	if (!useLegacyGL2 && !canCreateGL32Core()) {
+		ofLogWarning("MagicSand") << "OpenGL 3.2 Core context probe failed; falling back to OpenGL 2.1 (--gl2)";
+		useLegacyGL2 = true;
+	}
 
 	ofGLFWWindowSettings settings;
 	if (useLegacyGL2) {
@@ -173,6 +240,10 @@ int main(int argc, char* argv[]) {
 	settings.decorated = true;
 	settings.title = "Magic-Sand " + MagicSandVersion;
 	shared_ptr<ofAppBaseWindow> mainWindow = ofCreateWindow(settings);
+	if (!mainWindow || mainWindow->getWindowContext() == nullptr) {
+		ofLogError("MagicSand") << "Failed to create main application window.";
+		return 1;
+	}
 
 	const char* glVendor   = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
 	const char* glRenderer = reinterpret_cast<const char*>(glGetString(GL_RENDERER));
@@ -188,18 +259,28 @@ int main(int argc, char* argv[]) {
 	mainWindow->setWindowPosition(settings.getPosition().x, settings.getPosition().y);
 	mainWindow->setWindowShape(settings.getWidth(), settings.getHeight());
     
-	setWindowDimensions(settings, 1);
+	if (!setWindowDimensions(settings, 1)) {
+		// Keep projector window borderless even on single-monitor setups so an OS titlebar
+		// never steals projection area or skews calibration coordinates; use F11 to toggle fullscreen.
+		settings.setSize(800, 600);
+		settings.setPosition(ofVec2f(40, 40));
+	}
 	settings.resizable = false;
 	settings.decorated = false;
 	settings.shareContextWith = mainWindow;
 	shared_ptr<ofAppBaseWindow> secondWindow = ofCreateWindow(settings);
-	secondWindow->setWindowPosition(settings.getPosition().x, settings.getPosition().y);
-	secondWindow->setWindowShape(settings.getWidth(), settings.getHeight());
-	secondWindow->setVerticalSync(false);
+	if (secondWindow) {
+		secondWindow->setWindowPosition(settings.getPosition().x, settings.getPosition().y);
+		secondWindow->setWindowShape(settings.getWidth(), settings.getHeight());
+		secondWindow->setVerticalSync(false);
+	}
 
 	shared_ptr<ofApp> mainApp(new ofApp);
-	ofAddListener(secondWindow->events().draw, mainApp.get(), &ofApp::drawProjWindow);
-	mainApp->projWindow = secondWindow;
+	if (secondWindow) {
+		ofAddListener(secondWindow->events().draw, mainApp.get(), &ofApp::drawProjWindow);
+		ofAddListener(secondWindow->events().keyPressed, mainApp.get(), &ofApp::onProjKeyPressed);
+		mainApp->projWindow = secondWindow;
+	}
 		
 	ofRunApp(mainWindow, mainApp);
 	ofRunMainLoop();

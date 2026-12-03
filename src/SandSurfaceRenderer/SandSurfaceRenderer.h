@@ -95,6 +95,7 @@ private:
     void prepareContourLinesFbo();
     void updateColorListColor(int i, int j);
     void populateColorList();
+    void selectColorListItem(int index, bool clearPrevious);
     bool loadSettings();
     bool saveSettings();
     

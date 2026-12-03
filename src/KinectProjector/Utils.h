@@ -64,23 +64,25 @@ namespace ofxCSG
 				ch = ' ';
 			}
 		}
-		std::istringstream ss(normalized);
-		ss.imbue(std::locale::classic());
-		float val = 0.0f;
-		while (ss >> val)
+		std::istringstream listStream(normalized);
+		std::string token;
+		while (listStream >> token)
 		{
-			if (!std::isfinite(val))
+			std::istringstream tokStream(token);
+			tokStream.imbue(std::locale::classic());
+			float val = 0.0f;
+			if (!(tokStream >> val) || !std::isfinite(val))
+			{
+				out.clear();
+				return false;
+			}
+			tokStream >> std::ws;
+			if (!tokStream.eof())
 			{
 				out.clear();
 				return false;
 			}
 			out.push_back(val);
-		}
-		ss >> std::ws;
-		if (!ss.eof())
-		{
-			out.clear();
-			return false;
 		}
 		return !out.empty();
 	}
@@ -396,15 +398,18 @@ namespace ofxCSG
 	inline bool intersectLineSegments(ofVec3f a0, ofVec3f a1, ofVec3f b0, ofVec3f b1, ofVec3f* intersection=NULL)
 	{
 		ofVec3f p;
-		
-		LineLineIntersect(a0, a1, b0, b1, &p);
-		
-		if( isPointInLineSegment(a0, a1, p) )
+		if (!LineLineIntersect(a0, a1, b0, b1, &p))
 		{
-			*intersection = p;
+			return false;
+		}
+		if (isPointInLineSegment(a0, a1, p))
+		{
+			if (intersection != NULL)
+			{
+				*intersection = p;
+			}
 			return true;
 		}
-		
 		return false;
 	}
 	
@@ -473,7 +478,7 @@ namespace ofxCSG
 	inline bool isPointOnPlane( ofVec3f p, ofVec3f planeNormal, float w, float epsilon = EPSILON)
 	{
 		float t = planeNormal.dot(p) - w;
-		return abs(t) > epsilon;
+		return std::abs(t) <= epsilon;
 	}
 	
 	inline bool isPointInTriangle(ofVec3f p, ofVec3f a, ofVec3f b, ofVec3f c, ofVec3f normal, float epsilon )
@@ -525,66 +530,93 @@ namespace ofxCSG
 	}
     
     // Compute plane equation from point cloud
-    inline ofVec4f plane_from_points(ofVec3f* points, int n) {
-        if (n < 3){
+    inline ofVec4f plane_from_points(const ofVec3f* points, int n) {
+        if (points == nullptr || n < 3){
             ofLogVerbose("GreatSand") << "At least three points required" << endl;
-            return ofVec3f();
+            return ofVec4f(0, 0, 0, 0);
         }
         
-        ofVec3f sum = ofVec3f(0,0,0);
+        double sx = 0.0, sy = 0.0, sz = 0.0;
+        int validCount = 0;
         for (int i = 0; i < n; i++) {
-            sum = sum + points[i];
+            if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y) || !std::isfinite(points[i].z)) {
+                continue;
+            }
+            sx += static_cast<double>(points[i].x);
+            sy += static_cast<double>(points[i].y);
+            sz += static_cast<double>(points[i].z);
+            ++validCount;
         }
-        ofVec3f centroid = sum/n;
+        if (validCount < 3) {
+            return ofVec4f(0, 0, 0, 0);
+        }
+        const double invN = 1.0 / static_cast<double>(validCount);
+        const double cx = sx * invN;
+        const double cy = sy * invN;
+        const double cz = sz * invN;
+        ofVec3f centroid(static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(cz));
         
         ofLogVerbose("GreatSand") << "Centroid coordinates : " << centroid << endl;
 
-        // Calc full 3x3 covariance matrix, excluding symmetries:
-        float xx = 0.0; float xy = 0.0; float xz = 0.0;
-        float yy = 0.0; float yz = 0.0; float zz = 0.0;
+        // Calc full 3x3 covariance matrix in double precision, excluding symmetries:
+        double xx = 0.0, xy = 0.0, xz = 0.0;
+        double yy = 0.0, yz = 0.0, zz = 0.0;
         
         for (int i = 0; i < n; i++) {
-            ofVec3f r = points[i] - centroid;
-            xx += r.x * r.x;
-            xy += r.x * r.y;
-            xz += r.x * r.z;
-            yy += r.y * r.y;
-            yz += r.y * r.z;
-            zz += r.z * r.z;
+            if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y) || !std::isfinite(points[i].z)) {
+                continue;
+            }
+            const double rx = static_cast<double>(points[i].x) - cx;
+            const double ry = static_cast<double>(points[i].y) - cy;
+            const double rz = static_cast<double>(points[i].z) - cz;
+            xx += rx * rx;
+            xy += rx * ry;
+            xz += rx * rz;
+            yy += ry * ry;
+            yz += ry * rz;
+            zz += rz * rz;
         }
         
-        float det_x = yy*zz - yz*yz;
-        float det_y = xx*zz - xz*xz;
-        float det_z = xx*yy - xy*xy;
+        const double det_x = yy * zz - yz * yz;
+        const double det_y = xx * zz - xz * xz;
+        const double det_z = xx * yy - xy * xy;
         
-        float det_max = std::max(det_x, std::max(det_y, det_z));
+        const double det_max = std::max(det_x, std::max(det_y, det_z));
         ofLogVerbose("GreatSand") << "det_max : " << det_max << endl;
-        if(det_max == 0.0){
+        if (!std::isfinite(det_max) || det_max <= 1e-9) {
             ofLogVerbose("GreatSand") << "The points don't span a plane" << endl;
-            return ofVec3f();
+            return ofVec4f(0, 0, 0, 0);
         }
     
         // Pick path with best conditioning:
-        ofVec3f dir;
+        double dx = 0.0, dy = 0.0, dz = 0.0;
         if (det_max == det_x) {
             ofLogVerbose("GreatSand") << "Plane oriented toward x" << endl;
-            float a = (xz*yz - xy*zz) / det_x;
-            float b = (xy*yz - xz*yy) / det_x;
-            dir = ofVec3f(1.0, a, b);
+            dx = 1.0;
+            dy = (xz * yz - xy * zz) / det_x;
+            dz = (xy * yz - xz * yy) / det_x;
         } else if (det_max == det_y) {
             ofLogVerbose("GreatSand") << "Plane oriented toward y" << endl;
-            float a = (yz*xz - xy*zz) / det_y;
-            float b = (xy*xz - yz*xx) / det_y;
-            dir = ofVec3f(a, 1.0, b);
-        } else if (det_max == det_z){
-            ofLogVerbose("GreatSand") << "Plane oriented toward z" << endl;
-            float a = (yz*xy - xz*yy) / det_z;
-            float b = (xz*xy - yz*xx) / det_z;
-            dir = ofVec3f(a, b, 1.0);
+            dx = (yz * xz - xy * zz) / det_y;
+            dy = 1.0;
+            dz = (xy * xz - yz * xx) / det_y;
         } else {
-            ofLogVerbose("GreatSand") << "Error treating plane orientation" << endl;
+            ofLogVerbose("GreatSand") << "Plane oriented toward z" << endl;
+            dx = (yz * xy - xz * yy) / det_z;
+            dy = (xz * xy - yz * xx) / det_z;
+            dz = 1.0;
         }
+        if (!std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dz)) {
+            return ofVec4f(0, 0, 0, 0);
+        }
+        // Keep plane normal consistently oriented toward +Z (Kinect camera direction)
+        if (dz < 0.0) {
+            dx = -dx;
+            dy = -dy;
+            dz = -dz;
+        }
+        ofVec3f dir(static_cast<float>(dx), static_cast<float>(dy), static_cast<float>(dz));
         
-        return getPlaneEquation(centroid,dir);
+        return getPlaneEquation(centroid, dir);
     }
 }

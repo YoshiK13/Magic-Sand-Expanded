@@ -31,6 +31,13 @@ General Public License for more details.
 
 #include "Utils.h"
 
+struct KinectFrame {
+    ofFloatPixels filtered;
+    ofPixels colored;
+    bool hasColor = false;
+    std::vector<ofVec2f> gradient;
+};
+
 class KinectGrabber: public ofThread {
 public:
 	typedef unsigned short RawDepth; // Data type for raw depth values
@@ -57,10 +64,8 @@ public:
     void setGradFieldResolution(int sgradFieldresolution);
     
     void decStoredframes(){
-        int prev = storedframes.fetch_sub(1);
-        if (prev <= 1) {
-            storedframes.store(0);
-        }
+        int expected = storedframes.load();
+        while (expected > 0 && !storedframes.compare_exchange_weak(expected, expected - 1)) {}
     }
     
     bool isImageStabilized(){
@@ -76,7 +81,7 @@ public:
     }
     
     bool isFrameNew(){
-        return newFrame;
+        return newFrame.load();
     }
     
     ofVec2f getKinectSize(){
@@ -85,10 +90,12 @@ public:
     
     float getRawDepthAt(int x, int y){
         std::lock_guard<std::mutex> lock(rawDepthLock);
-        if (x < 0 || y < 0 || static_cast<unsigned int>(x) >= width || static_cast<unsigned int>(y) >= height || !kinectDepthImage.isAllocated()) {
+        const size_t expected = static_cast<size_t>(width) * static_cast<size_t>(height);
+        if (x < 0 || y < 0 || static_cast<unsigned int>(x) >= width || static_cast<unsigned int>(y) >= height
+            || !kinectDepthImage.isAllocated() || kinectDepthImage.size() < expected) {
             return 0.0f;
         }
-        return kinectDepthImage.getData()[y * width + x];
+        return kinectDepthImage.getData()[static_cast<size_t>(y) * width + static_cast<size_t>(x)];
     }
 
     void setColorEnabled(bool enabled) {
@@ -121,9 +128,7 @@ public:
 	// Should the entire frame be filtered and thereby ignoring the KinectROI
 	void setFullFrameFiltering(bool ff, ofRectangle ROI);
 
-	ofThreadChannel<ofFloatPixels> filtered;
-	ofThreadChannel<ofPixels> colored;
-	ofThreadChannel<std::vector<ofVec2f>> gradient;
+	ofThreadChannel<KinectFrame> frames;
     
 private:
 	void threadedFunction() override;
@@ -133,7 +138,7 @@ private:
     bool isInsideROI(int x, int y); // test is x, y is inside ROI
     void applySpaceFilter();
     void updateGradientField();
-    ofMatrix4x4 computeWorldMatrix();
+    ofMatrix4x4 computeWorldMatrix(bool opened);
     
 	// A simple inpainting algorithm to remove outliers in the depth
 	// Since the shader has no way of filtering outliers (0 and 4000 values mainly) it creates visual artifacts if they are not 
@@ -145,7 +150,7 @@ private:
 	int setToGlobalAvg = 0;
 
 
-	bool newFrame;
+	std::atomic<bool> newFrame;
     bool bufferInitiated;
     std::atomic<bool> firstImageReady;
     std::atomic<int> storedframes;
@@ -168,14 +173,14 @@ private:
 	int minY, maxY; //, ROIheight;
     
     // General buffers
-    ofxCvColorImage         kinectColorImage;
     ofShortPixels     kinectDepthImage;
     ofFloatPixels filteredframe;
     std::vector<ofVec2f> gradField;
+    std::vector<float> inpaintScratch;
     
     // Filtering buffers
 	std::vector<float> averagingBuffer; // Buffer to calculate running averages of each pixel's depth value
-	std::vector<float> statBuffer; // Buffer retaining the running means and variances of each pixel's depth value
+	std::vector<double> statBuffer; // Buffer retaining the running counts, sums, and sum-of-squares (double prevents drift)
 	std::vector<float> validBuffer; // Buffer holding the most recent stable depth value for each pixel
     
     // Gradient computation variables

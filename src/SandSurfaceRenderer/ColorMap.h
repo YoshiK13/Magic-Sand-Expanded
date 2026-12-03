@@ -46,7 +46,6 @@ public:
     :numEntries(512), min(0.0), max(0.0){
     }
     
-    bool setKeys(std::vector<ofColor> colorkeys, std::vector<double> heightkeys); // Set keys
     bool updateColormap(void);    // Update colormap based on stored colorkeys
     bool setColorKey(int key, ofColor color);
     bool setHeightKey(int key, float height);

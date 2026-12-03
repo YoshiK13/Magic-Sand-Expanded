@@ -21,8 +21,6 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 
 #include "TemporalFrameFilter.h"
-#include <iostream>
-#include <vector>
 #include <algorithm>
 #include "ofLog.h"
 
@@ -52,7 +50,7 @@ void CTemporalFrameFilter::Init(int sx, int sy, int frames)
 	const size_t pixelCount = static_cast<size_t>(sx) * static_cast<size_t>(sy);
 	imgDataBuffer.assign(pixelCount * static_cast<size_t>(frames), 0);
 	medianImg.assign(pixelCount, 0);
-	imgDataBufferCol.assign(pixelCount * 3 * static_cast<size_t>(frames), 0);
+	accumImg.assign(pixelCount, 0);
 	validBuffer = false;
 	currentFrame = 0;
 }
@@ -67,14 +65,15 @@ void CTemporalFrameFilter::NewFrame(unsigned char* imgData, int sx, int sy, int 
 		ofLogVerbose("CTemporalFrameFilter") << "NewFrame(): No buffer allocated or size changed: allocating";
 		Init(sx, sy, frames);
 	}
-	int offset = currentFrame * sizeX * sizeY;
-	for (int i = 0; i < sizeX * sizeY; i++)
+	const size_t pixelCount = static_cast<size_t>(sizeX) * static_cast<size_t>(sizeY);
+	const size_t offset = static_cast<size_t>(currentFrame) * pixelCount;
+	for (size_t i = 0; i < pixelCount; ++i)
 	{
-		unsigned char R = imgData[3*i];
-		unsigned char G = imgData[3 * i+1];
-		unsigned char B = imgData[3 * i+2];
-		double IV = (R + G + B) / 3.0;
-		imgDataBuffer[offset + i] = static_cast<unsigned char>(IV);
+		const unsigned int r = imgData[3 * i + 0];
+		const unsigned int g = imgData[3 * i + 1];
+		const unsigned int b = imgData[3 * i + 2];
+		const unsigned char iv = static_cast<unsigned char>((r + g + b) / 3u);
+		imgDataBuffer[offset + i] = iv;
 	}
 
 	currentFrame++;
@@ -85,34 +84,10 @@ void CTemporalFrameFilter::NewFrame(unsigned char* imgData, int sx, int sy, int 
 	}
 }
 
-
-void CTemporalFrameFilter::NewColFrame(unsigned char* imgData, int sx, int sy, int frames /*= 15*/)
+void CTemporalFrameFilter::NewColFrame(unsigned char* imgData, int sx, int sy, int frames /*= 50*/)
 {
-	if (!imgData || sx <= 0 || sy <= 0 || frames <= 0) {
-		return;
-	}
-	if (imgDataBufferCol.empty() || sx != sizeX || sy != sizeY || frames != nFrames)
-	{
-		ofLogVerbose("CTemporalFrameFilter") << "NewColFrame(): No color buffer allocated or size changed: allocating";
-		Init(sx, sy, frames);
-	}
-	int offset = currentFrame * sizeX * sizeY * 3;
-	for (int i = 0; i < sizeX * sizeY; i++)
-	{
-		unsigned char R = imgData[3 * i];
-		unsigned char G = imgData[3 * i + 1];
-		unsigned char B = imgData[3 * i + 2];
-		imgDataBufferCol[offset + 3 * i + 0] = R;
-		imgDataBufferCol[offset + 3 * i + 1] = G;
-		imgDataBufferCol[offset + 3 * i + 2] = B;
-	}
-	currentFrame++;
-	if (currentFrame >= nFrames)
-	{
-		validBuffer = true;
-		currentFrame = 0;
-	}
-
+	// Both median and average outputs are grayscale; reuse single ring buffer (saves ~46 MB & avoids cache thrashing)
+	NewFrame(imgData, sx, sy, frames);
 }
 
 int CTemporalFrameFilter::getBufferSize()
@@ -127,30 +102,15 @@ bool CTemporalFrameFilter::isValid()
 
 void CTemporalFrameFilter::ClearData()
 {
-	imgDataBuffer.clear();
-	medianImg.clear();
-	imgDataBufferCol.clear();
+	std::vector<unsigned char>().swap(imgDataBuffer);
+	std::vector<unsigned char>().swap(medianImg);
+	std::vector<uint32_t>().swap(accumImg);
 
+	sizeX = 0;
+	sizeY = 0;
+	nFrames = 0;
 	currentFrame = 0;
 	validBuffer = false;
-}
-
-// https://stackoverflow.com/questions/1719070/what-is-the-right-approach-when-using-stl-container-for-median-calculation
-template <typename T = double, typename C>
-inline const T median(const C &the_container)
-{
-	std::vector<T> tmp_array(std::begin(the_container),
-		std::end(the_container));
-	size_t n = tmp_array.size() / 2;
-	std::nth_element(tmp_array.begin(), tmp_array.begin() + n, tmp_array.end());
-
-	if (tmp_array.size() % 2) { return tmp_array[n]; }
-	else
-	{
-		// even sized vector -> average the two middle values
-		auto max_it = std::max_element(tmp_array.begin(), tmp_array.begin() + n);
-		return (*max_it + tmp_array[n]) / 2.0;
-	}
 }
 
 unsigned char* CTemporalFrameFilter::getMedianFilteredImage()
@@ -167,7 +127,6 @@ unsigned char* CTemporalFrameFilter::getAverageFilteredColImage()
 		return nullptr;
 
 	return medianImg.data();
-
 }
 
 bool CTemporalFrameFilter::ComputeMedianImage()
@@ -175,21 +134,25 @@ bool CTemporalFrameFilter::ComputeMedianImage()
 	if (!validBuffer || nFrames <= 0 || imgDataBuffer.empty() || medianImg.empty())
 		return false;
 
-	std::vector<unsigned char> tvals(nFrames);
-	
-	for (int y = 0; y < sizeY; y++)
+	const size_t pixelCount = static_cast<size_t>(sizeX) * static_cast<size_t>(sizeY);
+	std::vector<unsigned char> tvals(static_cast<size_t>(nFrames));
+	const size_t mid = static_cast<size_t>(nFrames) / 2;
+
+	for (size_t idx = 0; idx < pixelCount; ++idx)
 	{
-		for (int x = 0; x < sizeX; x++)
+		for (int f = 0; f < nFrames; ++f)
 		{
-			for (int f = 0; f < nFrames; f++)
-			{
-				int offset = f * sizeX * sizeY;
-				int idx = offset + y*sizeX + x;
-				tvals[f] = imgDataBuffer[idx];
-			}
-			unsigned char med = static_cast<unsigned char>(median(tvals));
-			int idx2 = y*sizeX + x;	
-			medianImg[idx2] = med;
+			tvals[static_cast<size_t>(f)] = imgDataBuffer[static_cast<size_t>(f) * pixelCount + idx];
+		}
+		std::nth_element(tvals.begin(), tvals.begin() + mid, tvals.end());
+		if (nFrames % 2 != 0)
+		{
+			medianImg[idx] = tvals[mid];
+		}
+		else
+		{
+			auto maxIt = std::max_element(tvals.begin(), tvals.begin() + mid);
+			medianImg[idx] = static_cast<unsigned char>((static_cast<unsigned int>(*maxIt) + static_cast<unsigned int>(tvals[mid])) / 2u);
 		}
 	}
 
@@ -198,36 +161,33 @@ bool CTemporalFrameFilter::ComputeMedianImage()
 
 bool CTemporalFrameFilter::ComputeAverageImageCol()
 {
-	if (!validBuffer || nFrames <= 0 || imgDataBufferCol.empty() || medianImg.empty())
+	if (!validBuffer || nFrames <= 0 || imgDataBuffer.empty() || medianImg.empty())
 		return false;
 
-	for (int y = 0; y < sizeY; y++)
+	const size_t pixelCount = static_cast<size_t>(sizeX) * static_cast<size_t>(sizeY);
+	if (accumImg.size() != pixelCount)
 	{
-		for (int x = 0; x < sizeX; x++)
+		accumImg.assign(pixelCount, 0);
+	}
+	else
+	{
+		std::fill(accumImg.begin(), accumImg.end(), 0u);
+	}
+
+	// Iterate frame-outer, pixel-inner so memory accesses are strictly sequential
+	for (int f = 0; f < nFrames; ++f)
+	{
+		const unsigned char* framePtr = imgDataBuffer.data() + static_cast<size_t>(f) * pixelCount;
+		for (size_t i = 0; i < pixelCount; ++i)
 		{
-			double RSum = 0;
-			double GSum = 0;
-			double BSum = 0;
-			for (int f = 0; f < nFrames; f++)
-			{
-				int offset = f * sizeX * sizeY * 3;
-				int idx = offset + (y*sizeX + x) * 3;
-				unsigned char R = imgDataBufferCol[idx + 0];
-				unsigned char G = imgDataBufferCol[idx + 1];
-				unsigned char B = imgDataBufferCol[idx + 2];
-
-				RSum += R;				
-				GSum += G;				
-				BSum += B;
-			}
-			RSum /= nFrames;
-			GSum /= nFrames;
-			BSum /= nFrames;
-
-			unsigned char val = static_cast<unsigned char>((RSum + GSum + BSum) / 3.0);
-			int idx2 = y*sizeX + x;
-			medianImg[idx2] = val;
+			accumImg[i] += framePtr[i];
 		}
+	}
+
+	const uint32_t denom = static_cast<uint32_t>(nFrames);
+	for (size_t i = 0; i < pixelCount; ++i)
+	{
+		medianImg[i] = static_cast<unsigned char>(accumImg[i] / denom);
 	}
 
 	return true;

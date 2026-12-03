@@ -43,10 +43,12 @@ public:
         ofSetColor(255, 255, 255);
     }
 
+    virtual bool shouldDrawHUD() { return !isIdle(); }
+
     // Template method for rendering on the projector
     virtual void drawProjectorWindow() {
         drawScene();
-        if (!isIdle()) {
+        if (shouldDrawHUD()) {
             if (isInverted()) {
                 ofPushMatrix();
                 ofTranslate(projRes.x, projRes.y);

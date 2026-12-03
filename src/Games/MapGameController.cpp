@@ -24,8 +24,28 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <string>
 //#include <direct.h>
+
+namespace {
+std::string formatMapDateTimeString()
+{
+	time_t t = time(0);
+	struct tm * now = localtime(&t);
+	if (!now)
+		return "00-00-0000-00-00-00";
+	std::stringstream ss;
+	ss << std::setfill('0')
+		<< std::setw(2) << now->tm_mday << '-'
+		<< std::setw(2) << (now->tm_mon + 1) << '-'
+		<< (now->tm_year + 1900) << '-'
+		<< std::setw(2) << now->tm_hour << '-'
+		<< std::setw(2) << now->tm_min << '-'
+		<< std::setw(2) << now->tm_sec;
+	return ss.str();
+}
+}
 
 CMapGameController::CMapGameController()
 {
@@ -36,7 +56,12 @@ CMapGameController::CMapGameController()
 	MaxSearchAngle = 180 + 45;
 
 	ROI = cv::Rect(0, 0, 640, 480);
+	lastSafeROI = ROI;
+	Score = 0.0;
 	ShowScore = false;
+	islandNameRevealed = false;
+	pendingStopAfterWarning = false;
+	lastCountdownDisplayed = -1;
 	ButtonPressTime = -1;
 
 	CheckedForIsland = 0;
@@ -88,12 +113,19 @@ void CMapGameController::update()
 {
 	float resultTime = ofGetElapsedTimef();
 
-	if (ShowScore)
+	if (isIdle() && ShowScore)
 	{
-		if (resultTime - LastTimeEvent > 3)
+		if (resultTime - LastTimeEvent > 3.0f)
 		{
 			ShowScore = false;
 		}
+	}
+
+	if (ButtonPressTime > 0 && (resultTime - ButtonPressTime) >= 5.0f)
+	{
+		ButtonPressTime = -1;
+		ShowScore = false;
+		lastCountdownDisplayed = -1;
 	}
 
 	eGameState sequence = GameSequence[CurrentGameSequence];
@@ -119,19 +151,29 @@ void CMapGameController::update()
 	{
 		if (resultTime - LastTimeEvent > DeltaTime)
 		{
-			CurrentGameSequence++;
-			// Debug check
-			if (CurrentGameSequence >= GameSequence.size())
-				CurrentGameSequence = GameSequence.size() - 1;
+			if (pendingStopAfterWarning)
+			{
+				pendingStopAfterWarning = false;
+				CurrentGameSequence = static_cast<int>(GameSequence.size()) - 1;
+			}
+			else
+			{
+				CurrentGameSequence++;
+				if (CurrentGameSequence >= static_cast<int>(GameSequence.size()))
+					CurrentGameSequence = static_cast<int>(GameSequence.size()) - 1;
+			}
 
 			InitiateGameSequence();
 		}
 	}
 }
 
-void CMapGameController::PlayAndShowCountDown(int resultTime)
+void CMapGameController::PlayAndShowCountDown(float resultTime)
 {
-	if (ButtonPressTime > 0 && resultTime - ButtonPressTime < 5)
+	if (!fboProjWindow.isAllocated())
+		return;
+
+	if (ButtonPressTime > 0 && resultTime - ButtonPressTime < 5.0f)
 	{
 		// Button has been pressed and score is shown
 		return;
@@ -139,84 +181,80 @@ void CMapGameController::PlayAndShowCountDown(int resultTime)
 
 	ButtonPressTime = -1;
 
+	int DeltaTime = GameSequenceTimings[CurrentGameSequence];
+	int timeleft = std::max(0, DeltaTime - static_cast<int>(resultTime - LastTimeEvent));
+	if (timeleft == lastCountdownDisplayed)
+	{
+		return;
+	}
+	lastCountdownDisplayed = timeleft;
+
 	fboProjWindow.begin();
+	ofPushStyle();
 	ofClear(255, 255, 255, 0);
 	ofSetColor(255, 255, 255);
-	int DeltaTime = GameSequenceTimings[CurrentGameSequence];
-	int timeleft = DeltaTime - (resultTime - LastTimeEvent);
 
 	std::string timeString = ofToString(timeleft);
 
 	double sW = scoreFont.stringWidth(timeString);
-	double sH = scoreFont.stringHeight(timeString);
-
 	double sx = projROI.x + (projROI.width - sW - 70);
 	double sy = projROI.y + 70;
 
 	scoreFont.drawString(timeString, sx, sy);
 
-	//if (GameSequence[CurrentGameSequence+1] == GAME_STATE_SHOWINTERMIDEATERESULT || 
-	//	GameSequence[CurrentGameSequence + 1] == GAME_STATE_SHOWFINALRESULT)
-	//{
-
-	//	int currentStep = 0;
-	//	int totalSteps = 0;
-	//	ComputeWhereInSequence(currentStep, totalSteps);
-	//	std::string stepString = "Tries: " + ofToString(currentStep) + " / " + ofToString(totalSteps);
-	//	if (GameSequence[CurrentGameSequence + 1] == GAME_STATE_SHOWFINALRESULT)
-	//	{
-	//		stepString = stepString + " (final)";
-	//	}
-	//	//sW = nameFont.stringWidth(stepString);
-	//	//sH = nameFont.stringHeight(stepString);
-
-	//	sx = projROI.x + 70;
-	//	sy = projROI.y + 70;
-
-	//	scoreFont.drawString(stepString, sx, sy);
-	//}
-
 	if (timeleft < 4)
 	{
 		std::string warningString = "Hands Off!";
-		double sW = nameFont.stringWidth(warningString);
-		double sH = nameFont.stringHeight(warningString);
+		double wsW = nameFont.stringWidth(warningString);
+		double wsH = nameFont.stringHeight(warningString);
 
-		double sx = projROI.x + (projROI.width / 2 - sW / 2);
-		double sy = projROI.y + (projROI.height / 2 - sH / 2);
+		double wsx = projROI.x + (projROI.width / 2 - wsW / 2);
+		double wsy = projROI.y + (projROI.height / 2 - wsH / 2);
 
-		nameFont.drawString(warningString, sx, sy);
+		nameFont.drawString(warningString, wsx, wsy);
 	}
 
+	ofPopStyle();
 	fboProjWindow.end();
 }
 
 void CMapGameController::DrawScoresOnFBO()
 {
+	if (!fboProjWindow.isAllocated())
+		return;
 	fboProjWindow.begin();
+	ofPushStyle();
 	ofClear(255, 255, 255, 0);
 
 	DrawScoreTexts();
 
+	ofPopStyle();
 	fboProjWindow.end();
 }
 
 void CMapGameController::DrawScoreTexts()
 {
 	ofSetColor(10, 30, 200);
-	scoreFont.drawString(ScoreText, 100, 100);
-	scoreFont.drawString(HiScoreText, 100, projRes.y - 100);
+	const float tx = projROI.x + 60.0f;
+	const float topY = projROI.y + 80.0f;
+	const float botY = std::max(topY + 80.0f, projROI.getMaxY() - 60.0f);
+	scoreFont.drawString(ScoreText, tx, topY);
+	scoreFont.drawString(HiScoreText, tx, botY);
 }
 
 void CMapGameController::drawScene()
 {
-	if (isIdle()) return;
+	if (isIdle() && !ShowScore) return;
 
 	eGameState sequence = GameSequence[CurrentGameSequence];
 	if (ShowScore || sequence == GAME_STATE_SHOWINTERMIDEATERESULT || sequence == GAME_STATE_SHOWFINALRESULT)
 	{
-		if (matchResultImage.getWidth() > 0)
+		if (matchResultImage.getWidth() > 0) {
+			ofPushStyle();
+			ofSetColor(255, 255, 255);
 			matchResultImage.draw(0, 0);
+			ofPopStyle();
+		}
 
 		if (doShowMatchResultContourLines)
 			DrawMatchResultContourLines();
@@ -230,7 +268,7 @@ void CMapGameController::drawScene()
 
 void CMapGameController::drawHUD()
 {
-	if (isIdle()) return;
+	if (isIdle() && !ShowScore) return;
 
 	eGameState sequence = GameSequence[CurrentGameSequence];
 	if (ShowScore || sequence == GAME_STATE_SHOWMAPNAME || sequence == GAME_STATE_SHOWSPLASHSCREEN ||
@@ -238,14 +276,17 @@ void CMapGameController::drawHUD()
 		sequence == GAME_STATE_SHOWINTERMIDEATERESULT || sequence == GAME_STATE_SHOWFINALRESULT)
 	{
 		if (fboProjWindow.isAllocated()) {
+			ofPushStyle();
+			ofSetColor(255, 255, 255);
 			fboProjWindow.getTexture().draw(0, 0);
+			ofPopStyle();
 		}
 	}
 }
 
 void CMapGameController::drawMainWindow(float x, float y, float width, float height)
 {
-	if (isIdle()) return;
+	if (isIdle() && !ShowScore) return;
 	BaseGameController::drawMainWindow(x, y, width, height);
 }
 
@@ -254,23 +295,43 @@ void CMapGameController::drawPreviewScene(float x, float y, float width, float h
 	eGameState sequence = GameSequence[CurrentGameSequence];
 	if (ShowScore || sequence == GAME_STATE_SHOWINTERMIDEATERESULT || sequence == GAME_STATE_SHOWFINALRESULT)
 	{
-		if (matchResultImage.getWidth() > 0)
+		if (matchResultImage.getWidth() > 0) {
+			ofPushStyle();
+			ofSetColor(255, 255, 255);
 			matchResultImage.draw(x, y, width, height);
+			ofPopStyle();
+		}
+		if (doShowMatchResultContourLines && projRes.x > 0 && projRes.y > 0) {
+			ofPushMatrix();
+			ofTranslate(x, y);
+			ofScale(width / projRes.x, height / projRes.y);
+			DrawMatchResultContourLines();
+			ofPopMatrix();
+		}
 	}
 }
 
 void CMapGameController::drawPreviewHUD(float x, float y, float width, float height)
 {
-	fboProjWindow.draw(x, y, width, height);
+	if (fboProjWindow.isAllocated()) {
+		ofPushStyle();
+		ofSetColor(255, 255, 255);
+		fboProjWindow.draw(x, y, width, height);
+		ofPopStyle();
+	}
 }
 
 
 bool  CMapGameController::InitiateGameSequence()
 {
+	ButtonPressTime = -1;
+	ShowScore = false;
+	lastCountdownDisplayed = -1;
 	eGameState sequence = GameSequence[CurrentGameSequence];
 
 	if (sequence == GAME_STATE_SHOWMAPNAME)
 	{
+		islandNameRevealed = true;
 		CreateWelcomeScreen();
 		std::cout << "Created welcome screen" << std::endl;
 	}
@@ -281,11 +342,11 @@ bool  CMapGameController::InitiateGameSequence()
 	}
 	else if (sequence == GAME_STATE_PLAYANDSHOWCOUNTDOWN)
 	{
-		fboProjWindow.begin();
-		ofClear(255, 255, 255, 0);
-		//ofSetColor(255, 255, 25);
-		//scoreFont.drawString("Time Left: 60", projRes.x - 200, 50);
-		fboProjWindow.end();
+		if (fboProjWindow.isAllocated()) {
+			fboProjWindow.begin();
+			ofClear(255, 255, 255, 0);
+			fboProjWindow.end();
+		}
 		std::cout << "Playing with countdown started" << std::endl;
 	}
 	else if (sequence == GAME_STATE_CHECKFORISLAND)
@@ -294,38 +355,47 @@ bool  CMapGameController::InitiateGameSequence()
 		{
 			if (CheckedForIsland++ > 3)
 			{
-				// stop the game
-				CurrentGameSequence = GameSequence.size() - 1; // Set to IDLE by default
+				// Allow "No Island Found!" warning to remain visible for this state's timing, then return to IDLE
+				pendingStopAfterWarning = true;
 			}
-			else
+			else if (CurrentGameSequence >= 2)
 			{
-				// Go back 
-				CurrentGameSequence--;
-				CurrentGameSequence--;
+				// Go back to previous countdown
+				CurrentGameSequence -= 2;
 			}
 		}
 		std::cout << "Checked for Island" << std::endl;
 	}
 	else if (sequence == GAME_STATE_SHOWINTERMIDEATERESULT)
 	{
-		if (!CreateIntermediateResult())	
+		if (!CreateIntermediateResult() && fboProjWindow.isAllocated())	
 		{
 			fboProjWindow.begin();
+			ofPushStyle();
 			ofClear(255, 255, 255, 0);
 			ofSetColor(255, 255, 255);
-			nameFont.drawString("No Island Found!", 100, projRes.y / 2);
+			const std::string msg = "No Island Found!";
+			const double sW = nameFont.stringWidth(msg);
+			const double sH = nameFont.stringHeight(msg);
+			nameFont.drawString(msg, projROI.x + (projROI.width - sW) / 2.0, projROI.y + (projROI.height - sH) / 2.0);
+			ofPopStyle();
 			fboProjWindow.end();
 		}
 		std::cout << "Intermediate result shown" << std::endl;
 	}
 	else if (sequence == GAME_STATE_SHOWFINALRESULT)
 	{
-		if (!CreateFinalResult())
+		if (!CreateFinalResult() && fboProjWindow.isAllocated())
 		{
 			fboProjWindow.begin();
+			ofPushStyle();
 			ofClear(255, 255, 255, 0);
 			ofSetColor(255, 255, 255);
-			nameFont.drawString("No Island Found!", 100, projRes.y / 2);
+			const std::string msg = "No Island Found!";
+			const double sW = nameFont.stringWidth(msg);
+			const double sH = nameFont.stringHeight(msg);
+			nameFont.drawString(msg, projROI.x + (projROI.width - sW) / 2.0, projROI.y + (projROI.height - sH) / 2.0);
+			ofPopStyle();
 			fboProjWindow.end();
 		}
 		std::cout << "Final result shown" << std::endl;
@@ -359,22 +429,17 @@ bool CMapGameController::CreateIntermediateResult()
 
 bool CMapGameController::CheckForIsland()
 {
-	bool IslandFound = true;
+	bool IslandFound = GetActualBinaryLandImage() && ConnectedComponentAnalysis();
 
-	if (!GetActualBinaryLandImage())
-		IslandFound = false;
-
-	if (!ConnectedComponentAnalysis())
-		IslandFound = false;
-
+	if (!fboProjWindow.isAllocated())
+		return IslandFound;
 
 	if (!IslandFound)
 	{
 		fboProjWindow.begin();
-
-		ofSetColor(255, 255, 255);
+		ofPushStyle();
 		ofClear(255, 255, 255, 0);
-//		ofBackground(255);
+		ofSetColor(255, 255, 255);
 
 		std::string warningString = "No Island Found!";
 		double sW = nameFont.stringWidth(warningString);
@@ -385,6 +450,7 @@ bool CMapGameController::CheckForIsland()
 
 		nameFont.drawString(warningString, sx, sy);
 
+		ofPopStyle();
 		fboProjWindow.end();
 	}
 	else
@@ -453,10 +519,12 @@ bool CMapGameController::CreateWelcomeScreen()
 		HScoreText = "High-Score: " + ofToString(currentHScore);
 	}
 	bool DrawRefImage = false;
+	if (!fboProjWindow.isAllocated())
+		return false;
 
 	fboProjWindow.begin();
-	ofClear(255, 255, 255, 0);
-	ofBackground(255);
+	ofPushStyle();
+	ofClear(255, 255, 255, 255);
 
 	// Where to draw map Splash image
 	ofRectangle splashROI;
@@ -491,6 +559,7 @@ bool CMapGameController::CreateWelcomeScreen()
 		if (!temp.load(referenceImage))
 		{
 			ofLogVerbose("CMapGameController") << "CreateWelcomeScreen(): could not read " + referenceImage;
+			ofPopStyle();
 			fboProjWindow.end();
 			return false;
 		}
@@ -499,6 +568,7 @@ bool CMapGameController::CreateWelcomeScreen()
 		if (sW == 0 || sH == 0)
 		{
 			ofLogVerbose("CMapGameController") << "splash image invalid";
+			ofPopStyle();
 			fboProjWindow.end();
 			return false;
 		}
@@ -514,12 +584,11 @@ bool CMapGameController::CreateWelcomeScreen()
 			sWn = splashROI.getWidth();
 		}
 
+		ofSetColor(255, 255, 255);
 		temp.draw(splashROI.x, splashROI.y, sWn, sHn);
 	}
 
 	ofSetColor(10, 30, 200);
-	//ofSetColor(255, 255, 255);
-//	nameFont.drawString(RefMapName, 200, projRes.y / 2);
 
 	std::string mapString = "Now Shape:";
 	double sW = nameFont.stringWidth(mapString);
@@ -528,18 +597,11 @@ bool CMapGameController::CreateWelcomeScreen()
 	double sx = projROI.x + (projROI.width / 2 - sW / 2);
 	double sy = projROI.y + (projROI.height / 2 - sH * 1.2);
 
-	//// Center in top text roi
-	//double sx = toptextROI.x + (toptextROI.width / 2 - sW / 2);
-	//double sy = toptextROI.y + (toptextROI.height / 2 - sH / 2);
-
 	nameFont.drawString(mapString, sx, sy);
 
 	mapString = RefMapName;
 	sW = nameFont.stringWidth(mapString);
 	sH = nameFont.stringHeight(mapString);
-
-	//sx = bottomtextROI.x + (bottomtextROI.width / 2 - sW / 2);
-	//sy = bottomtextROI.y + (bottomtextROI.height / 2 - sH / 2);
 
 	sx = projROI.x + (projROI.width / 2 - sW / 2);
 	sy = projROI.y + (projROI.height / 2 + sH * 1.2);
@@ -548,14 +610,12 @@ bool CMapGameController::CreateWelcomeScreen()
 
 	sW = scoreFont.stringWidth(HScoreText);
 	sH = scoreFont.stringHeight(HScoreText);
-	//sx = bottomtextROI.width - sW - 80;
-	//sy = bottomtextROI.y + (bottomtextROI.height / 2 - sH / 2);
 	sx = projROI.x + (projROI.width / 2 - sW / 2);
-	//sx = projROI.width - sW - 80;
-	sy = projROI.height - sH - 80;
+	sy = projROI.y + projROI.height - sH - 80;
 
 	scoreFont.drawString(HScoreText, sx, sy);
 
+	ofPopStyle();
 	fboProjWindow.end();
 
 	return true;
@@ -590,46 +650,55 @@ bool CMapGameController::CreateSplashScreen()
 	double xs = projROI.x + (projROI.width / 2 - sWn / 2);
 	double ys = projROI.y + (projROI.height / 2 - sHn / 2);
 
+	if (!fboProjWindow.isAllocated())
+		return false;
+
 	fboProjWindow.begin();
-	ofClear(255, 255, 255, 0);
-	ofBackground(255);
+	ofPushStyle();
+	ofClear(255, 255, 255, 255);
+	ofSetColor(255, 255, 255);
 
 	splashScreen.draw(xs, ys, sWn, sHn);
-	//ofTrueTypeFont HeadingFont;
-	//if (!HeadingFont.loadFont("cooperBlack.ttf", 128))
-	//{
-	//	std::cout << "Could not read font cooperBlack.ttf" << std::endl;
-	//	return false;
-	//}
-
-	//std::string HeadText = "The Island Game";
-	//double sW = HeadingFont.stringWidth(HeadText);
-	//double sH = HeadingFont.stringHeight(HeadText);
-
-	//
-
-	////ofSetColor(31, 78, 121);
-	////nameFont.drawString(RefMapName, 200, projRes.y / 2);
-	////scoreFont.drawString(HScoreText, 100, projRes.y - 100);
-
+	ofPopStyle();
 	fboProjWindow.end();
 	return true;
 }
 
 bool CMapGameController::StartGame()
 {
-	if (referenceMapHandler.ReferenceMaps.empty())
+	if (!kinectProjector || referenceMapHandler.ReferenceMaps.empty())
 	{
-		ofLogWarning("CMapGameController") << "StartGame(): no reference maps loaded";
+		ofLogWarning("CMapGameController") << "StartGame(): no reference maps loaded or KinectProjector unavailable";
 		return false;
 	}
 	if (GameSequence[CurrentGameSequence] != GAME_STATE_IDLE)
 	{
-		// Stop the game
-		CurrentGameSequence = GameSequence.size() - 1; // Set to IDLE by default
+		CurrentGameSequence = static_cast<int>(GameSequence.size()) - 1;
+		ShowScore = false;
+		ButtonPressTime = -1;
+		islandNameRevealed = false;
+		pendingStopAfterWarning = false;
+		lastCountdownDisplayed = -1;
+		matchResultImage.clear();
+		MatchResultContours.clear();
+		matchContourMesh.clear();
+		if (fboProjWindow.isAllocated()) {
+			fboProjWindow.begin();
+			ofClear(255, 255, 255, 0);
+			fboProjWindow.end();
+		}
 		return false;
 	}
 
+	ShowScore = false;
+	ButtonPressTime = -1;
+	islandNameRevealed = false;
+	pendingStopAfterWarning = false;
+	lastCountdownDisplayed = -1;
+	CheckedForIsland = 0;
+	matchResultImage.clear();
+	MatchResultContours.clear();
+	matchContourMesh.clear();
 	referenceMapHandler.CycleMap();
 	projROI = kinectProjector->getProjectorActiveROI();
 	CurrentGameSequence = 0;
@@ -641,27 +710,38 @@ bool CMapGameController::StartGame()
 bool CMapGameController::ButtonPressed()
 {
 	eGameState sequence = GameSequence[CurrentGameSequence];
-	if (sequence == GAME_STATE_PLAYANDSHOWCOUNTDOWN)
+	if (sequence == GAME_STATE_PLAYANDSHOWCOUNTDOWN && islandNameRevealed && ButtonPressTime < 0.0f)
 	{
 		float resultTime = ofGetElapsedTimef();
 
 		int DeltaTime = GameSequenceTimings[CurrentGameSequence];
-		int timeleft = DeltaTime - (resultTime - LastTimeEvent);
+		int timeleft = DeltaTime - static_cast<int>(resultTime - LastTimeEvent);
 
 		if (timeleft > 12)
 		{
-			if (!CreateIntermediateResult())
+			const bool matched = CreateIntermediateResult();
+			if (!matched && fboProjWindow.isAllocated())
 			{
 				fboProjWindow.begin();
+				ofPushStyle();
 				ofClear(255, 255, 255, 0);
 				ofSetColor(255, 255, 255);
-				nameFont.drawString("No Island Found!", 100, projRes.y / 2);
+				const std::string msg = "No Island Found!";
+				const double sW = nameFont.stringWidth(msg);
+				const double sH = nameFont.stringHeight(msg);
+				nameFont.drawString(msg, projROI.x + (projROI.width - sW) / 2.0, projROI.y + (projROI.height - sH) / 2.0);
+				ofPopStyle();
 				fboProjWindow.end();
+				ButtonPressTime = ofGetElapsedTimef();
+				ShowScore = true;
+				lastCountdownDisplayed = -1;
+				return true;
 			}
 
-			// Decrease time left
-			LastTimeEvent -= 8;
-			ButtonPressTime = resultTime;
+			LastTimeEvent -= 8.0f;
+			ButtonPressTime = ofGetElapsedTimef();
+			ShowScore = true;
+			lastCountdownDisplayed = -1;
 		}
 	}
 	return true;
@@ -669,10 +749,13 @@ bool CMapGameController::ButtonPressed()
 
 bool CMapGameController::EndButtonPressed()
 {
+	ButtonPressTime = -1;
+	ShowScore = false;
+	lastCountdownDisplayed = -1;
+	pendingStopAfterWarning = false;
 	CurrentGameSequence++;
-	// Debug check
-	if (CurrentGameSequence >= GameSequence.size())
-		CurrentGameSequence = GameSequence.size() - 1;
+	if (CurrentGameSequence >= static_cast<int>(GameSequence.size()))
+		CurrentGameSequence = static_cast<int>(GameSequence.size()) - 1;
 
 	InitiateGameSequence();
 	return true;
@@ -680,8 +763,10 @@ bool CMapGameController::EndButtonPressed()
 
 void CMapGameController::TestMe()
 {
-	ConnectedComponentAnalysis();
-	MatchMap();
+	if (!ConnectedComponentAnalysis())
+		return;
+	if (!MatchMap())
+		return;
 	ComputeProjectorMap();
 }
 
@@ -743,12 +828,13 @@ bool CMapGameController::isIdle()
 
 void CMapGameController::setProjectorRes(ofVec2f& PR)
 {
-	projRes = PR;
+	projRes.x = std::max(1.0f, PR.x);
+	projRes.y = std::max(1.0f, PR.y);
+	projROI = ofRectangle(0, 0, projRes.x, projRes.y);
 
-	fboProjWindow.allocate(projRes.x, projRes.y, GL_RGBA);
+	fboProjWindow.allocate(static_cast<int>(projRes.x), static_cast<int>(projRes.y), GL_RGBA);
 	fboProjWindow.begin();
 	ofClear(255, 255, 255, 0);
-	ofBackground(255); // Set to white in setup mode
 	fboProjWindow.end();
 }
 
@@ -831,28 +917,32 @@ void CMapGameController::RemoveBorderBlobs(cv::Mat& image)
 
 bool CMapGameController::WriteGreyOpenCVMat(cv::Mat &img, const std::string &fname)
 {
+	if (img.empty() || img.cols <= 0 || img.rows <= 0)
+		return false;
 	cv::Mat t;
 	img.copyTo(t);  // Do a temporary copy to avoid trouble with ROI definitions and data boundaries
 
 	unsigned char *input = (unsigned char*)(t.data);
 	ofxCvGrayscaleImage img2;
+	img2.setUseTexture(false);
 	img2.setFromPixels(input, t.cols, t.rows);
 	ofxCSG::ensureParentDirectory(fname, true);
-	ofSaveImage(img2.getPixels(), fname);
-	return true;
+	return ofSaveImage(img2.getPixels(), fname);
 }
 
 bool CMapGameController::WriteRGBOpenCVMat(cv::Mat &img, const std::string &fname)
 {
+	if (img.empty() || img.cols <= 0 || img.rows <= 0)
+		return false;
 	cv::Mat t;
 	img.copyTo(t);  // Do a temporary copy to avoid trouble with ROI definitions and data boundaries
 
 	unsigned char *input = (unsigned char*)(t.data);
 	ofxCvColorImage img2;
+	img2.setUseTexture(false);
 	img2.setFromPixels(input, t.cols, t.rows);
 	ofxCSG::ensureParentDirectory(fname, true);
-	ofSaveImage(img2.getPixels(), fname);
-	return true;
+	return ofSaveImage(img2.getPixels(), fname);
 }
 
 
@@ -920,23 +1010,22 @@ bool CMapGameController::ComputeWhereInSequence(int &currentStep, int &totalStep
 
 bool CMapGameController::ConnectedComponentAnalysis()
 {
+	matchResultImage.clear();
 	MatchResultContours.clear();
+	matchContourMesh.clear();
 	std::string iThres = debugBaseDir + "BinaryLandImage.png";
-//	std::string iROI = debugBaseDir + "LandImageROI.txt";
 
 	std::string onameRoiPng = debugBaseDir + "HeightMap_ROI.png";
 	std::string oNoBord = debugBaseDir + "HM_cutout_noBorderBlobs.png";
-//	std::string oLabels = debugBaseDir + "HM_cutout_labels.png";
 	std::string oMaxBlob = debugBaseDir + "HM_cutout_maxBlob.png";
-//	std::string oMaxBlobCont = debugBaseDir + "HM_cutout_maxBlob_contours.png";
 
 	cv::Mat M;
 	if (BinaryLandImage.width == 0)
 	{
 		if (!SafeReadBinaryImage(M, iThres))
 		{
-				ofLogVerbose("CMapGameController") << "ConnectedComponentAnalysis(): could not read BinaryLandImage.png";
-				return false;
+			ofLogVerbose("CMapGameController") << "ConnectedComponentAnalysis(): could not read BinaryLandImage.png";
+			return false;
 		}
 	}
 	else
@@ -950,7 +1039,8 @@ bool CMapGameController::ConnectedComponentAnalysis()
 		ofLogVerbose("CMapGameController") << "ConnectedComponentAnalysis(): invalid ROI";
 		return false;
 	}
-	cv::Mat bw = M(safeROI);
+	lastSafeROI = safeROI;
+	cv::Mat bw = M(safeROI).clone();
 
 	if (debugOn)
 	{
@@ -965,25 +1055,29 @@ bool CMapGameController::ConnectedComponentAnalysis()
 	}
 
 	std::vector<std::vector<cv::Point> > contours;
-	cv::findContours(bw, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_NONE);
-	if (contours.size() == 0)
+	cv::findContours(bw, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+	if (contours.empty())
 	{
 		ofLogVerbose("CMapGameController") << "ConnectedComponentAnalysis(): could not find any contours";
 		return false;
 	}
-	int MaxCont = 0;
+	double maxArea = -1.0;
 	int maxID = -1;
 
-	for (int i = 0; i < contours.size(); i++)
+	for (size_t i = 0; i < contours.size(); i++)
 	{
-		int sz = contours[i].size();
-		if (sz > MaxCont)
+		double area = cv::contourArea(contours[i]);
+		if (area > maxArea)
 		{
-			MaxCont = sz;
-			maxID = i;
+			maxArea = area;
+			maxID = static_cast<int>(i);
 		}
 	}
-	ofLogVerbose("CMapGameController") << "Found max contour with " + ofToString(MaxCont) + " points";
+	if (maxID < 0)
+	{
+		return false;
+	}
+	ofLogVerbose("CMapGameController") << "Found max contour with area " << maxArea << " (" << contours[maxID].size() << " vertices)";
 
 	maxBLOBImage = cv::Mat::zeros(bw.size(), CV_8UC1);
 	drawContours(maxBLOBImage, contours, maxID, 255, cv::FILLED, 8); // Draws as a filled image
@@ -1006,20 +1100,46 @@ bool CMapGameController::ConnectedComponentAnalysis()
 		return false;
 	}
 
-
 	MatchResultContours.clear();
+	MatchResultContours.reserve(contours[maxID].size());
 
 	// Store contours in projector coordinates
-	for (int i = 0; i < contours[maxID].size(); i++)
-	{
-		cv::Point pc = contours[maxID][i];
-		pc.x += safeROI.x;
-		pc.y += safeROI.y;
+	if (kinectProjector) {
+		for (size_t i = 0; i < contours[maxID].size(); i++)
+		{
+			cv::Point pc = contours[maxID][i];
+			pc.x += safeROI.x;
+			pc.y += safeROI.y;
 
-		ofVec2f tp = kinectProjector->kinectCoordToProjCoord(pc.x, pc.y);
-		//tp.y = projRes.y - tp.y;
+			ofVec2f tp = kinectProjector->kinectCoordToProjCoord(pc.x, pc.y);
+			MatchResultContours.push_back(tp);
+		}
+	}
 
-		MatchResultContours.push_back(tp);
+	// Prebuild thick quad-ribbon mesh for GL 3.2 Core rendering
+	matchContourMesh.clear();
+	matchContourMesh.setMode(OF_PRIMITIVE_TRIANGLES);
+	if (MatchResultContours.size() >= 2) {
+		const float halfW = 2.5f;
+		const size_t n = MatchResultContours.size();
+		for (size_t i = 0; i < n; ++i) {
+			const ofVec2f& p1 = MatchResultContours[i];
+			const ofVec2f& p2 = MatchResultContours[(i + 1) % n];
+			const ofVec2f diff = p2 - p1;
+			const float len = diff.length();
+			if (len < 1e-4f) continue;
+			const ofVec2f perp(-diff.y / len * halfW, diff.x / len * halfW);
+			const ofVec3f a(p1.x - perp.x, p1.y - perp.y, 0.0f);
+			const ofVec3f b(p1.x + perp.x, p1.y + perp.y, 0.0f);
+			const ofVec3f c(p2.x + perp.x, p2.y + perp.y, 0.0f);
+			const ofVec3f d(p2.x - perp.x, p2.y - perp.y, 0.0f);
+			matchContourMesh.addVertex(a);
+			matchContourMesh.addVertex(b);
+			matchContourMesh.addVertex(c);
+			matchContourMesh.addVertex(a);
+			matchContourMesh.addVertex(c);
+			matchContourMesh.addVertex(d);
+		}
 	}
 
 	return true;
@@ -1091,7 +1211,7 @@ bool  CMapGameController::CheckCollinear(cv::Point2f p1, cv::Point2f p2, cv::Poi
 	a.y = a.y / la;
 	b.x = b.x / lb;
 	b.y = b.y / lb;
-	double Dot = abs(a.dot(b));
+	double Dot = std::abs(a.dot(b));
 	if (Dot > 0.98)
 		return true;
 
@@ -1100,10 +1220,10 @@ bool  CMapGameController::CheckCollinear(cv::Point2f p1, cv::Point2f p2, cv::Poi
 
 bool CMapGameController::SelectFourGoodLms(std::vector<cv::Point2f> &LMs, std::vector<int> &goodIds)
 {
-	int xmin = ROI.x;
-	int ymin = ROI.y;
-	int xmax = ROI.x + ROI.width;
-	int ymax = ROI.y + ROI.height;
+	int xmin = lastSafeROI.x;
+	int ymin = lastSafeROI.y;
+	int xmax = lastSafeROI.x + lastSafeROI.width;
+	int ymax = lastSafeROI.y + lastSafeROI.height;
 
 	// Select first LM
 	bool found = false;
@@ -1265,8 +1385,8 @@ bool CMapGameController::ReferenceToCM(cv::Mat& I, cv::Mat& Iout, double &rCMx, 
 		return false;
 	}
 
-	double midX = I.cols / 2;
-	double midY = I.rows / 2;
+	double midX = I.cols / 2.0;
+	double midY = I.rows / 2.0;
 
 //	std::cout << "CM: " << rCMx << ", " << rCMy << " mid: " << midX << ", " << midY << std::endl;
 
@@ -1292,10 +1412,16 @@ bool CMapGameController::SafeReadBinaryImage(cv::Mat &img, const std::string &fn
 		return false;
 	}
 	cv::Mat t1 = ofxCv::toCv(temp.getPixels());
-	
-	cv::Mat t2; 
-	if (t1.channels() > 1)
-		cv::cvtColor(t1, t2, cv::COLOR_BGR2GRAY);
+	if (t1.empty())
+		return false;
+
+	cv::Mat t2;
+	if (t1.channels() == 3)
+		cv::cvtColor(t1, t2, cv::COLOR_RGB2GRAY);
+	else if (t1.channels() == 4)
+		cv::cvtColor(t1, t2, cv::COLOR_RGBA2GRAY);
+	else if (t1.channels() == 2)
+		cv::extractChannel(t1, t2, 0);
 	else
 		t1.copyTo(t2);
 	
@@ -1309,51 +1435,47 @@ void CMapGameController::CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, c
 	int dX = (Xi - T.cols / 2);
 	int dY = (Yi - T.rows / 2);
 
-	// Run through template
-
 	int match = 0;
-	int NI = 0;
+	const int NI = cv::countNonZero(I);
 	int NT = 0;
 	for (int i = 0; i < T.rows; ++i)
 	{
-		int Ii = i + dY;
-		if (Ii >= 0 && Ii < I.rows)
+		const int Ii = i + dY;
+		const bool rowInBounds = (Ii >= 0 && Ii < I.rows);
+		const uchar *pI = rowInBounds ? I.ptr<uchar>(Ii) : nullptr;
+		const uchar *pT = T.ptr<uchar>(i);
+		cv::Vec3b *pMatch = (writeMatch && rowInBounds) ? MatchImage.ptr<cv::Vec3b>(Ii) : nullptr;
+		for (int j = 0; j < T.cols; ++j)
 		{
-			const uchar *pI = I.ptr<uchar>(Ii);
-			const uchar *pT = T.ptr<uchar>(i);
-			cv::Vec3b *pMatch = writeMatch ? MatchImage.ptr<cv::Vec3b>(Ii) : nullptr;
-			for (int j = 0; j < T.cols; ++j)
+			const bool Ton = (pT[j] >= 128);
+			if (Ton)
+				NT++;
+
+			if (!rowInBounds)
+				continue;
+
+			const int Ij = j + dX;
+			if (Ij >= 0 && Ij < I.cols)
 			{
-				int Ij = j + dX;
-				if (Ij >= 0 && Ij < I.cols)
+				const bool Ion = (pI[Ij] > 0);
+				if (Ion && Ton)
 				{
-					const bool Ion = pI[Ij] > 0;
-					const bool Ton = pT[j] > 0;
-
-					if (Ion)
-						NI++;
-					if (Ton)
-						NT++;
-
-					if (Ion && Ton)
-					{
-						match++;
-						if (writeMatch)
-							pMatch[Ij] = cv::Vec3b(0, 255, 0);
-					}
-					else if (writeMatch && Ion && !Ton)
-					{
-						pMatch[Ij] = cv::Vec3b(128, 0, 0);
-					}
-					else if (writeMatch && !Ion && Ton)
-					{
-						pMatch[Ij] = cv::Vec3b(0, 0, 128);
-					}
+					match++;
+					if (writeMatch)
+						pMatch[Ij] = cv::Vec3b(0, 255, 0);
+				}
+				else if (writeMatch && Ion && !Ton)
+				{
+					pMatch[Ij] = cv::Vec3b(128, 0, 0);
+				}
+				else if (writeMatch && !Ion && Ton)
+				{
+					pMatch[Ij] = cv::Vec3b(0, 0, 128);
 				}
 			}
 		}
 	}
-	DSC = (NI + NT > 0) ? (2.0 * static_cast<double>(match) / (NI + NT)) : 0.0;
+	DSC = (NI + NT > 0) ? (2.0 * static_cast<double>(match) / static_cast<double>(NI + NT)) : 0.0;
 }
 
 
@@ -1367,7 +1489,6 @@ bool CMapGameController::MatchMap()
 	std::string FoundMap = debugBaseDir + "HM_cutout_maxBlob.png";
 
 	std::string referenceMap = DataBaseDir + "ReferenceData/" + RefMap + "_GT.png";
-	std::string referenceImage = DataBaseDir + "ReferenceData/" + RefMap + ".png";
 	std::string ScaledTransRef = debugBaseDir + RefMap + "_GT_scaled_trans.png";
 	std::string BestMatchOut = debugBaseDir + "BestMatchImage.png";
 	std::string LMsinOrgDepthOut = ofToDataPath(debugBaseDir + "LMsinRawDepthImage.txt", true);
@@ -1383,13 +1504,17 @@ bool CMapGameController::MatchMap()
 	{
 		fMap = maxBLOBImage;
 	}
+	if (fMap.empty())
+		return false;
 
 	cv::Mat refMap;
-	if (!SafeReadBinaryImage(refMap, referenceMap))
+	if (!SafeReadBinaryImage(refMap, referenceMap) || refMap.empty())
 		return false;
 
 	std::vector<cv::Point2f> AutoLMs;
 	ComputeLandmarksFromTemplate(refMap, AutoLMs);
+	if (AutoLMs.size() < 4)
+		return false;
 
 	double AfMap = cv::sum(fMap)[0] / 255.0;
 	double ArefMap = cv::sum(refMap)[0] / 255.0;
@@ -1407,19 +1532,31 @@ bool CMapGameController::MatchMap()
 		return false;
 	}
 
+	const double minDim = static_cast<double>(std::min(refMap.cols, refMap.rows));
+	const double maxDim = static_cast<double>(std::max(refMap.cols, refMap.rows));
+	if (minDim <= 0.0)
+		return false;
+	const double minFactor = 8.0 / minDim;
+	const double maxFactor = 2048.0 / maxDim;
+	factor = std::clamp(factor, minFactor, std::max(minFactor, maxFactor));
+
+	const int scaledW = std::max(8, static_cast<int>(std::round(refMap.cols * factor)));
+	const int scaledH = std::max(8, static_cast<int>(std::round(refMap.rows * factor)));
+	const double fx = static_cast<double>(scaledW) / static_cast<double>(refMap.cols);
+	const double fy = static_cast<double>(scaledH) / static_cast<double>(refMap.rows);
+
 	cv::Mat ScaledI;
-	cv::resize(refMap, ScaledI, cv::Size(), factor, factor, cv::INTER_AREA);
+	cv::resize(refMap, ScaledI, cv::Size(scaledW, scaledH), 0, 0, cv::INTER_AREA);
 	if (ScaledI.empty())
 	{
 		return false;
 	}
-//	cv::imwrite(ScaledRef, ScaledI);
 
 	// Apply scaling transformation to LM
 	cv::Mat TMat = cv::Mat::zeros(3, 3, CV_32FC1);
-	TMat.at<float>(0, 0) = factor;
-	TMat.at<float>(1, 1) = factor;
-	TMat.at<float>(2, 2) = 1;
+	TMat.at<float>(0, 0) = static_cast<float>(fx);
+	TMat.at<float>(1, 1) = static_cast<float>(fy);
+	TMat.at<float>(2, 2) = 1.0f;
 	std::vector<cv::Point2f> LMsScaled(AutoLMs.size());
 	cv::perspectiveTransform(AutoLMs, LMsScaled, TMat);
 
@@ -1435,16 +1572,25 @@ bool CMapGameController::MatchMap()
 		WriteGreyOpenCVMat(Itrans, ScaledTransRef);
 	}
 
-	// Translate landmarks
-	double tX = ScaledI.cols / 2 - rCMx;
-	double tY = ScaledI.rows / 2 - rCMy;
-	TMat.at<float>(0, 0) = 1;
-	TMat.at<float>(1, 1) = 1;
-	TMat.at<float>(0, 2) = tX;
-	TMat.at<float>(1, 2) = tY;
+	// Translate landmarks to Itrans CM
+	double tX = ScaledI.cols / 2.0 - rCMx;
+	double tY = ScaledI.rows / 2.0 - rCMy;
+
+	// Pad Itrans into a square canvas so elongated islands never clip during 360-degree rotation
+	const int padS = static_cast<int>(std::ceil(std::hypot(static_cast<double>(Itrans.cols), static_cast<double>(Itrans.rows)))) + 2;
+	const int padX = (padS - Itrans.cols) / 2;
+	const int padY = (padS - Itrans.rows) / 2;
+	cv::Mat Ipad = cv::Mat::zeros(padS, padS, Itrans.type());
+	Itrans.copyTo(Ipad(cv::Rect(padX, padY, Itrans.cols, Itrans.rows)));
+
+	TMat = cv::Mat::zeros(3, 3, CV_32FC1);
+	TMat.at<float>(0, 0) = 1.0f;
+	TMat.at<float>(1, 1) = 1.0f;
+	TMat.at<float>(2, 2) = 1.0f;
+	TMat.at<float>(0, 2) = static_cast<float>(tX + padX);
+	TMat.at<float>(1, 2) = static_cast<float>(tY + padY);
 	std::vector<cv::Point2f> LMsScaledTrans(AutoLMs.size());
 	cv::perspectiveTransform(LMsScaled, LMsScaledTrans, TMat);
-
 
 	double CMx = 0;
 	double CMy = 0;
@@ -1453,9 +1599,6 @@ bool CMapGameController::MatchMap()
 		std::cout << "Could not compute CM" << std::endl;
 		return false;
 	}
-	double midX = Itrans.cols / 2;
-	double midY = Itrans.rows / 2;
-	//logout << "CM: " << CMx << ", " << CMy << " mid: " << midX << ", " << midY << std::endl;
 
 	double DSC = 0;
 	double maxDSC = 0;
@@ -1466,15 +1609,15 @@ bool CMapGameController::MatchMap()
 
 	// Coarse-to-fine 360-degree rotation search (5 deg step -> 1 deg refinement)
 	cv::Mat emptyMatch;
-	cv::Mat Irot(Itrans.rows, Itrans.cols, Itrans.type());
-	const cv::Point2f center(Itrans.cols / 2.0f, Itrans.rows / 2.0f);
+	cv::Mat Irot(padS, padS, Ipad.type());
+	const cv::Point2f center(padS / 2.0f, padS / 2.0f);
 
 	double bestCoarseDSC = -1.0;
 	double bestCoarseAngle = 0.0;
 	for (double angle = MinSearchAngle; angle < MaxSearchAngle; angle += 5.0)
 	{
 		cv::Mat rotMat = cv::getRotationMatrix2D(center, angle, 1.0);
-		cv::warpAffine(Itrans, Irot, rotMat, Irot.size());
+		cv::warpAffine(Ipad, Irot, rotMat, Irot.size());
 		CompareImages(fMap, Irot, CMx, CMy, emptyMatch, DSC);
 
 		if (DSC > bestCoarseDSC)
@@ -1489,7 +1632,7 @@ bool CMapGameController::MatchMap()
 	for (double angle = bestCoarseAngle - 4.0; angle <= bestCoarseAngle + 4.0; angle += 1.0)
 	{
 		cv::Mat rotMat = cv::getRotationMatrix2D(center, angle, 1.0);
-		cv::warpAffine(Itrans, Irot, rotMat, Irot.size());
+		cv::warpAffine(Ipad, Irot, rotMat, Irot.size());
 		CompareImages(fMap, Irot, CMx, CMy, emptyMatch, DSC);
 
 		if (DSC > maxDSC)
@@ -1506,12 +1649,8 @@ bool CMapGameController::MatchMap()
 	finalScore = std::max(0.0, finalScore);
 	Score = finalScore * 1000;
 
-
-	//std::ofstream fost(ScoreOut.c_str());
-	//fost << finalScore << std::endl;
-
 	cv::Mat rotMat = cv::getRotationMatrix2D(center, maxAngle, 1.0);
-	cv::warpAffine(Itrans, Irot, rotMat, Irot.size());
+	cv::warpAffine(Ipad, Irot, rotMat, Irot.size());
 
 	if (debugOn)
 	{
@@ -1519,60 +1658,37 @@ bool CMapGameController::MatchMap()
 		CompareImages(fMap, Irot, CMx, CMy, MatchImage, DSC);
 		WriteRGBOpenCVMat(MatchImage, BestMatchOut);
 	}
-	//cv::imwrite(BestMatchOut, MatchImage);
 
-	//// Rotate landmarks. Copy rotate matrix - since the dimensions do not match TMat
+	// Rotate landmarks around padded canvas center
 	TMat = cv::Mat::zeros(3, 3, CV_32FC1);
-	TMat.at<float>(2, 2) = 1;
+	TMat.at<float>(2, 2) = 1.0f;
 	for (int c = 0; c < 3; c++)
 	{
 		for (int r = 0; r < 2; r++)
 		{
-			TMat.at<float>(r, c) = rotMat.at<double>(r, c);
+			TMat.at<float>(r, c) = static_cast<float>(rotMat.at<double>(r, c));
 		}
 	}
-	std::vector<cv::Point2f> LMsScaledTransRot(AutoLMs);
+	std::vector<cv::Point2f> LMsScaledTransRot(AutoLMs.size());
 	cv::perspectiveTransform(LMsScaledTrans, LMsScaledTransRot, TMat);
 
-	// Translate landmarks to match CM of target
-	tX = CMx - ScaledI.cols / 2;
-	tY = CMy - ScaledI.rows / 2;
+	// Translate landmarks to match CM of target in fMap
+	tX = CMx - padS / 2.0;
+	tY = CMy - padS / 2.0;
 	TMat = cv::Mat::zeros(3, 3, CV_32FC1);
-	TMat.at<float>(2, 2) = 1;
-	TMat.at<float>(0, 0) = 1;
-	TMat.at<float>(1, 1) = 1;
-	TMat.at<float>(0, 2) = tX;
-	TMat.at<float>(1, 2) = tY;
-	std::vector<cv::Point2f> LMsScaledTransRotT2(AutoLMs);
+	TMat.at<float>(2, 2) = 1.0f;
+	TMat.at<float>(0, 0) = 1.0f;
+	TMat.at<float>(1, 1) = 1.0f;
+	TMat.at<float>(0, 2) = static_cast<float>(tX);
+	TMat.at<float>(1, 2) = static_cast<float>(tY);
+	std::vector<cv::Point2f> LMsScaledTransRotT2(AutoLMs.size());
 	cv::perspectiveTransform(LMsScaledTransRot, LMsScaledTransRotT2, TMat);
 
-	//	cv::Mat finalTrans = cv::getPerspectiveTransform(LMs, LMsScaledTransRotT2);
-
-	//logout << "reading " << referenceImage << std::endl;
-	//cv::Mat RefImage;
-	//RefImage = cv::imread(referenceImage);
-	//if (!RefImage.data)
-	//{
-	//	logout << "No image data" << std::endl;
-	//	return;
-	//}
-
-	//cv::Mat IFinalOut = cv::Mat::zeros(MatchImage.rows, MatchImage.cols, RefImage.type());
-	//warpPerspective(RefImage, IFinalOut, finalTrans, IFinalOut.size(), cv::INTER_LINEAR, cv::BORDER_CONSTANT, cv::Vec3f(255, 233, 191));
-	//cv::imwrite(MatchRefOut, IFinalOut);
-
-	// Finally find the position of the LM in the original depth image
-	// Translate landmarks
-	int xmin = ROI.x;
-	int ymin = ROI.y;
-
-	TMat.at<float>(0, 0) = 1;
-	TMat.at<float>(1, 1) = 1;
-	TMat.at<float>(0, 2) = xmin;
-	TMat.at<float>(1, 2) = ymin;
-	std::vector<cv::Point2f> LMsinOrgDepthImage(AutoLMs);
+	// Translate landmarks from safeROI-local coords back to full depth image coords
+	TMat.at<float>(0, 2) = static_cast<float>(lastSafeROI.x);
+	TMat.at<float>(1, 2) = static_cast<float>(lastSafeROI.y);
+	std::vector<cv::Point2f> LMsinOrgDepthImage(AutoLMs.size());
 	cv::perspectiveTransform(LMsScaledTransRotT2, LMsinOrgDepthImage, TMat);
-
 
 	std::vector<int> goodIds;
 	if (!SelectFourGoodLms(LMsinOrgDepthImage, goodIds))
@@ -1581,30 +1697,21 @@ bool CMapGameController::MatchMap()
 		return false;
 	}
 
-
-
-	//std::ofstream fost2(LMsinOrgDepthOut.c_str());
-	//for (int i = 0; i < LMsinOrgDepthImage.size(); i++)
-	//{
-	//	fost2 << LMsinOrgDepthImage[i].x << " " << LMsinOrgDepthImage[i].y << std::endl;
-	//}
-
 	LMDepthImage.resize(goodIds.size());
 	LMReferenceImage.resize(goodIds.size());
 
-	for (int i = 0; i < goodIds.size(); i++)
+	for (size_t i = 0; i < goodIds.size(); i++)
 	{
 		LMDepthImage[i] = LMsinOrgDepthImage[goodIds[i]];
 		LMReferenceImage[i] = AutoLMs[goodIds[i]];
 	}
-
 
 	if (debugOn)
 	{
 		ofxCSG::ensureParentDirectory(LMsinOrgDepthOut, false);
 		std::ofstream fost2(LMsinOrgDepthOut.c_str());
 		std::ofstream fost3(LMsinRefOut.c_str());
-		for (int i = 0; i < goodIds.size(); i++)
+		for (size_t i = 0; i < goodIds.size(); i++)
 		{
 			fost2 << LMsinOrgDepthImage[goodIds[i]].x << " " << LMsinOrgDepthImage[goodIds[i]].y << std::endl;
 			fost3 << AutoLMs[goodIds[i]].x << " " << AutoLMs[goodIds[i]].y << std::endl;
@@ -1614,59 +1721,33 @@ bool CMapGameController::MatchMap()
 	return true;
 }
 
-bool ReadReferenceLMRaw(std::vector<cv::Point2f>& LMs, std::string& referenceLM)
-{
-	std::ifstream fist(referenceLM.c_str());
-	if (!fist)
-	{
-		std::cerr << "Could not read " << referenceLM << std::endl;
-		return false;
-	}
-	int nLMS = 4;
-	LMs.resize(nLMS);
-
-	for (int i = 0; i < nLMS; i++)
-	{
-		fist >> LMs[i].x >> LMs[i].y;
-	}
-	return true;
-}
-
 bool CMapGameController::EstimateBorderColor(cv::Mat& RefImage, cv::Scalar& borderColor)
 {
-	if (RefImage.empty() || RefImage.channels() < 3)
+	if (RefImage.empty() || RefImage.cols <= 0 || RefImage.rows <= 0 || RefImage.channels() < 3)
 	{
 		return false;
 	}
-	double Rsum = 0;
-	double Gsum = 0;
-	double Bsum = 0;
+	double C0sum = 0;
+	double C1sum = 0;
+	double C2sum = 0;
 	int npix = 0;
 
+	const int ch = RefImage.channels();
 	for (int y = 0; y < RefImage.rows; y++)
 	{
-		{
-			int x = 0;
-			// BGR order
-			uchar b = RefImage.data[RefImage.channels()*(RefImage.cols*y + x) + 0];
-			uchar g = RefImage.data[RefImage.channels()*(RefImage.cols*y + x) + 1];
-			uchar r = RefImage.data[RefImage.channels()*(RefImage.cols*y + x) + 2];
+		const uchar* row = RefImage.ptr<uchar>(y);
+		const int leftIdx = 0;
+		C0sum += row[leftIdx + 0];
+		C1sum += row[leftIdx + 1];
+		C2sum += row[leftIdx + 2];
+		npix++;
 
-			Rsum += r;
-			Gsum += g;
-			Bsum += b;
-			npix++;
-		}
+		if (RefImage.cols > 1)
 		{
-			int x = RefImage.cols-1;
-			// BGR order
-			uchar b = RefImage.data[RefImage.channels()*(RefImage.cols*y + x) + 0];
-			uchar g = RefImage.data[RefImage.channels()*(RefImage.cols*y + x) + 1];
-			uchar r = RefImage.data[RefImage.channels()*(RefImage.cols*y + x) + 2];
-
-			Rsum += r;
-			Gsum += g;
-			Bsum += b;
+			const int rightIdx = ch * (RefImage.cols - 1);
+			C0sum += row[rightIdx + 0];
+			C1sum += row[rightIdx + 1];
+			C2sum += row[rightIdx + 2];
 			npix++;
 		}
 	}
@@ -1676,28 +1757,12 @@ bool CMapGameController::EstimateBorderColor(cv::Mat& RefImage, cv::Scalar& bord
 		return false;
 	}
 
-	Rsum /= (double)npix;
-	Gsum /= (double)npix;
-	Bsum /= (double)npix;
-
-	borderColor = cv::Scalar((uchar)Bsum, (uchar)Gsum, (uchar)Rsum);
+	borderColor = cv::Scalar(
+		static_cast<uchar>(C0sum / npix),
+		static_cast<uchar>(C1sum / npix),
+		static_cast<uchar>(C2sum / npix));
 
 	return true;
-}
-
-std::string GetDateTimeString()
-{
-	time_t t = time(0);   // get time now
-	struct tm * now = localtime(&t);
-	std::stringstream ss;
-
-	ss << now->tm_mday << '-'
-		<< (now->tm_mon + 1) << '-'
-		<< (now->tm_year + 1900) << '-'
-		<< now->tm_hour << '-'
-		<< now->tm_min << '-'
-		<< now->tm_sec;
-	return ss.str();
 }
 
 bool CMapGameController::UpdateScores()
@@ -1707,31 +1772,55 @@ bool CMapGameController::UpdateScores()
 	    ActualMap >= static_cast<int>(scoreTrackers.size()) || ActualMap >= static_cast<int>(scoreFileNames.size()))
 		return false;
 
+	const int intScore = static_cast<int>(std::round(Score));
 	bool isHighScore = false;
 	int currentHScore = 0;
 
 	std::string HscoreFname;
 	if (!scoreTrackers[ActualMap].getHighScore(currentHScore, HscoreFname))
 	{
-		isHighScore = true;
+		isHighScore = (intScore > 0);
 	}
-	else if (Score > currentHScore)
+	else if (intScore > 0 && intScore > currentHScore)
 	{
 		isHighScore = true;
 	}
-
 
 	std::string fname = "";
 
 	// Only dump hi-score images
 	if (isHighScore)
 	{
-		fname = DataBaseDir + "Scores/" + referenceMapHandler.ReferenceMaps[ActualMap] + "_HiScoreMap_" + GetDateTimeString() + ".png";
+		fname = DataBaseDir + "Scores/" + referenceMapHandler.ReferenceMaps[ActualMap] + "_HiScoreMap_" + formatMapDateTimeString() + ".png";
 
 		ofLogVerbose("AcquireScoreImage") << "writing score image ";
 
+		const int cw = std::max(1, static_cast<int>(projRes.x));
+		const int ch = std::max(1, static_cast<int>(projRes.y));
+		ofFbo composite;
+		composite.allocate(cw, ch, GL_RGBA);
+		composite.begin();
+		ofPushStyle();
+		ofClear(0, 0, 0, 255);
+		ofSetColor(255, 255, 255);
+		if (matchResultImage.isAllocated() && matchResultImage.getWidth() > 0)
+		{
+			matchResultImage.draw(0, 0, cw, ch);
+		}
+		if (doShowMatchResultContourLines)
+		{
+			DrawMatchResultContourLines();
+		}
+		if (fboProjWindow.isAllocated())
+		{
+			ofSetColor(255, 255, 255);
+			fboProjWindow.draw(0, 0, cw, ch);
+		}
+		ofPopStyle();
+		composite.end();
+
 		ofPixels tempPixels;
-		fboProjWindow.readToPixels(tempPixels);
+		composite.readToPixels(tempPixels);
 
 		ofxCSG::ensureParentDirectory(fname, true);
 		ofSaveImage(tempPixels, fname);
@@ -1739,7 +1828,7 @@ bool CMapGameController::UpdateScores()
 		ofLogVerbose("AcquireScoreImage") << "wrote score image ";
 	}
 	
-	scoreTrackers[ActualMap].AddScore(Score, fname);
+	scoreTrackers[ActualMap].AddScore(intScore, fname);
 	scoreTrackers[ActualMap].SaveScoresXML(scoreFileNames[ActualMap]);
 	ofLogVerbose("UpdateScores") << "Updated scores for " + referenceMapHandler.ReferenceMaps[ActualMap];
 	return true;
@@ -1751,11 +1840,10 @@ bool CMapGameController::CreateScoreTexts(bool intermediate)
 	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceNames.size()) ||
 	    actRef >= static_cast<int>(scoreTrackers.size()))
 		return false;
-	//std::string RefMap = referenceMapHandler.ReferenceMaps[actRef];
 	std::string RefMapName = referenceMapHandler.ReferenceNames[actRef];
 
 	std::stringstream ttext;
-	int tscore = (int)Score;
+	int tscore = static_cast<int>(std::round(Score));
 	if (intermediate)
 		ttext << RefMapName + " Current Score: " << tscore;
 	else
@@ -1764,9 +1852,7 @@ bool CMapGameController::CreateScoreTexts(bool intermediate)
 
 	HiScoreText = "";
 
-	bool PrintHScore = true;
-	if (intermediate)
-		PrintHScore = false;
+	bool PrintHScore = !intermediate;
 	if (PrintHScore)
 	{
 		bool isHighScore = false;
@@ -1775,14 +1861,12 @@ bool CMapGameController::CreateScoreTexts(bool intermediate)
 		std::string HscoreFname;
 		if (!scoreTrackers[actRef].getHighScore(currentHScore, HscoreFname))
 		{
-			isHighScore = true;
+			isHighScore = (tscore > 0);
 		}
-		else if (Score > currentHScore)
+		else if (tscore > 0 && tscore > currentHScore)
 		{
 			isHighScore = true;
 		}
-		if (Score == 0)
-			isHighScore = false;
 
 		std::stringstream HScoreText;
 
@@ -1805,31 +1889,40 @@ bool CMapGameController::CreateScoreTexts(bool intermediate)
 
 bool CMapGameController::ComputeProjectorMap()
 {
-	int nLMS = LMDepthImage.size();
-				  
-	// landmarks in projector coordinates
-	std::vector<cv::Point2f> LMsProj(nLMS);
-	for (int i = 0; i < nLMS; i++)
-	{
-		float x = LMDepthImage[i].x;
-		float y = LMDepthImage[i].y;
+	if (!kinectProjector || !kinectProjector->isCalibrated())
+		return false;
 
-		ofVec2f tp = kinectProjector->kinectCoordToProjCoord(x, y);
+	if (LMDepthImage.size() != 4 || LMReferenceImage.size() != 4)
+	{
+		ofLogWarning("CMapGameController") << "ComputeProjectorMap(): expected 4 landmark pairs";
+		return false;
+	}
+
+	const int pw = static_cast<int>(projRes.x);
+	const int ph = static_cast<int>(projRes.y);
+	if (pw < 2 || ph < 2)
+		return false;
+
+	std::vector<cv::Point2f> LMsProj(4);
+	for (int i = 0; i < 4; i++)
+	{
+		ofVec2f tp = kinectProjector->kinectCoordToProjCoord(LMDepthImage[i].x, LMDepthImage[i].y);
+		if (!std::isfinite(tp.x) || !std::isfinite(tp.y))
+			return false;
 		LMsProj[i].x = tp.x;
 		LMsProj[i].y = tp.y;
 	}
-
 
 	int actRef = referenceMapHandler.GetActualRef();
 	if (actRef < 0 || actRef >= static_cast<int>(referenceMapHandler.ReferenceMaps.size()) ||
 	    actRef >= static_cast<int>(referenceMapHandler.ReferenceNames.size()))
 		return false;
 	std::string RefMap = referenceMapHandler.ReferenceMaps[actRef];
-	std::string RefMapName = referenceMapHandler.ReferenceNames[actRef];
 
 	std::string referenceImage = DataBaseDir + "ReferenceData/" + RefMap + ".png";
 
 	ofImage temp;
+	temp.setUseTexture(false);
 	if (!temp.load(referenceImage))
 	{
 		ofLogVerbose("CMapGameController") << "ComputeProjectorMap(): could not read " + referenceImage;
@@ -1837,23 +1930,40 @@ bool CMapGameController::ComputeProjectorMap()
 	}
 	temp.setImageType(OF_IMAGE_COLOR);
 	cv::Mat RefImage = ofxCv::toCv(temp.getPixels());
+	if (RefImage.empty() || RefImage.cols <= 0 || RefImage.rows <= 0)
+		return false;
 
-	cv::Mat finalTrans = cv::getPerspectiveTransform(LMReferenceImage, LMsProj);
+	try
+	{
+		cv::Mat finalTrans = cv::getPerspectiveTransform(LMReferenceImage, LMsProj);
+		if (finalTrans.empty() || std::abs(cv::determinant(finalTrans)) < 1e-9)
+		{
+			ofLogWarning("CMapGameController") << "ComputeProjectorMap(): degenerate perspective homography";
+			return false;
+		}
+		for (int r = 0; r < finalTrans.rows; ++r)
+		{
+			for (int c = 0; c < finalTrans.cols; ++c)
+			{
+				if (!std::isfinite(finalTrans.at<double>(r, c)))
+					return false;
+			}
+		}
 
-	int pw = projRes.x;
-	int ph = projRes.y;
-	cv::Mat IFinalOut = cv::Mat::zeros(ph, pw, RefImage.type());
+		cv::Mat IFinalOut = cv::Mat::zeros(ph, pw, RefImage.type());
+		cv::Scalar borderColor(0, 0, 0);
+		EstimateBorderColor(RefImage, borderColor);
 
-	cv::Scalar borderColor(0, 0, 0);
-	EstimateBorderColor(RefImage, borderColor);
+		cv::warpPerspective(RefImage, IFinalOut, finalTrans, IFinalOut.size(), cv::INTER_CUBIC, cv::BORDER_CONSTANT, borderColor);
 
-	warpPerspective(RefImage, IFinalOut, finalTrans, IFinalOut.size(), cv::INTER_CUBIC, cv::BORDER_CONSTANT, borderColor);
-
-	unsigned char *ImgDat = (unsigned char*)(IFinalOut.data);
-	matchResultImage.setFromPixels(ImgDat, IFinalOut.cols, IFinalOut.rows, OF_IMAGE_COLOR);
-	//ShowScore = true;
-	//LastTimeEvent = GetTimeStamp();
-
+		unsigned char *ImgDat = (unsigned char*)(IFinalOut.data);
+		matchResultImage.setFromPixels(ImgDat, IFinalOut.cols, IFinalOut.rows, OF_IMAGE_COLOR);
+	}
+	catch (const cv::Exception& e)
+	{
+		ofLogError("CMapGameController") << "ComputeProjectorMap() OpenCV exception: " << e.what();
+		return false;
+	}
 
 	return true;
 }
@@ -1861,29 +1971,10 @@ bool CMapGameController::ComputeProjectorMap()
 
 void CMapGameController::DrawMatchResultContourLines()
 {
-	if (MatchResultContours.empty()) return;
+	if (matchContourMesh.getNumVertices() == 0) return;
 
+	ofPushStyle();
 	ofSetColor(255, 0, 0);
-	//for (int i = 0; i < MatchResultContours.size(); i++)
-	//{
-	//	for (int j = 0; j < MatchResultContours[i].size() - 1; j++)
-	//	{
-	//		ofVec2f p1 = MatchResultContours[i][j];
-	//		ofVec2f p2 = MatchResultContours[i][j + 1];
-
-	//		ofSetLineWidth(5.0f);
-	//		ofDrawLine(p1, p2);
-	//	}
-	//	ofDrawLine(MatchResultContours[i][0], MatchResultContours[i][MatchResultContours[i].size() - 1]);
-	//}
-	ofSetLineWidth(5.0f);
-	for (int i = 0; i < MatchResultContours.size() - 1; i++)
-	{
-		ofVec2f p1 = MatchResultContours[i];
-		ofVec2f p2 = MatchResultContours[i+1];
-
-		ofDrawLine(p1, p2);
-	}
-	ofDrawLine(MatchResultContours[0], MatchResultContours[MatchResultContours.size() - 1]);
-	ofSetColor(255, 255, 255);
+	matchContourMesh.draw();
+	ofPopStyle();
 }

@@ -67,6 +67,32 @@ import os, re, sys
 
 addons_dir = sys.argv[1]
 
+for expected in ("ofxCv", "ofxDatGui", "ofxModal", "ofxParagraph", "ofxKinect"):
+    if not os.path.isdir(os.path.join(addons_dir, expected)):
+        print(f"[WARN] Expected addon not found: {expected} in {addons_dir}", file=sys.stderr)
+
+def insert_include(text, header_line):
+    if header_line in text:
+        return text
+    lines = text.splitlines(keepends=True)
+    nl = "\r\n" if ("\r\n" in text) else "\n"
+    insert_idx = 0
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("#pragma once"):
+            insert_idx = idx + 1
+            break
+        if stripped.startswith("#ifndef "):
+            # Look for matching #define on next non-empty line
+            if idx + 1 < len(lines) and lines[idx + 1].strip().startswith("#define "):
+                insert_idx = idx + 2
+                break
+        if stripped.startswith("#include "):
+            insert_idx = idx
+            break
+    lines.insert(insert_idx, header_line + nl)
+    return "".join(lines)
+
 def patch_tree(addon_name):
     src_dir = os.path.join(addons_dir, addon_name, "src")
     if not os.path.isdir(src_dir):
@@ -83,20 +109,17 @@ def patch_tree(addon_name):
             # Qualify unique_ptr / make_unique
             if re.search(r'(?<!std::)\b(unique_ptr|make_unique)\s*<', text):
                 text = re.sub(r'(?<!std::)\b(unique_ptr|make_unique)\s*<', r'std::\1<', text)
-                if "#include <memory>" not in text and fname.endswith((".h", ".hpp")):
-                    text = "#include <memory>\n" + text
+                text = insert_include(text, "#include <memory>")
 
             # Qualify setprecision
             if re.search(r'(?<!std::)\bsetprecision\s*\(', text):
                 text = re.sub(r'(?<!std::)\bsetprecision\s*\(', 'std::setprecision(', text)
-                if "#include <iomanip>" not in text:
-                    text = "#include <iomanip>\n" + text
+                text = insert_include(text, "#include <iomanip>")
 
-            # Specific std::min / std::max in ofxDatGuiTextInputField.h
+            # Specific std::min / std::max in ofxDatGuiTextInputField.h (avoid .min( / ->max()
             if fname == "ofxDatGuiTextInputField.h":
-                text = re.sub(r'(?<!std::)\b(min|max)\(', r'std::\1(', text)
-                if "#include <algorithm>" not in text:
-                    text = "#include <algorithm>\n" + text
+                text = re.sub(r'(?<!std::)(?<![.>])\b(min|max)\(', r'std::\1(', text)
+                text = insert_include(text, "#include <algorithm>")
 
             if text != orig:
                 with open(fpath, "w", encoding="utf-8") as f:
@@ -107,13 +130,17 @@ for addon in ("ofxDatGui", "ofxModal", "ofxParagraph"):
     patch_tree(addon)
 
 # 5. ofxModal: Fix OF 0.12.1 animation tick calculation when ofGetFrameRate() == 0 during setup(),
-# prevent division-by-zero / INT_MIN off-screen modals, clean up windowResized listener,
-# and allow immediate show() while an older modal is fading out.
+# prevent division-by-zero / INT_MIN off-screen modals, clean up all 5 event listeners with exact
+# OF_EVENT_ORDER_AFTER_APP + 9999 priority, and allow immediate show() while an older modal is fading out.
 modal_cpp = os.path.join(addons_dir, "ofxModal", "src", "ofxModalWindow.cpp")
-if os.path.isfile(modal_cpp):
+if not os.path.isfile(modal_cpp):
+    print(f"[WARN] ofxModalWindow.cpp not found at {modal_cpp}", file=sys.stderr)
+else:
     with open(modal_cpp, "r", encoding="utf-8", errors="replace") as f:
         orig_modal = f.read()
-    text = orig_modal
+    newline = "\r\n" if "\r\n" in orig_modal else "\n"
+    norm = orig_modal.replace("\r\n", "\n")
+    text = norm
 
     if "#include <algorithm>" not in text:
         text = text.replace('#include "ofxModalWindow.h"', '#include "ofxModalWindow.h"\n#include <algorithm>\n#include <cmath>', 1)
@@ -129,8 +156,11 @@ if os.path.isfile(modal_cpp):
     mAnimation.tOpacity = 0.7f;
     mCancelable = true;
     mCloseButton.mouseOver = false;"""
-    if "mAnimation.tTicks = 6;" not in text and old_ctor in text:
-        text = text.replace(old_ctor, new_ctor, 1)
+    if "mAnimation.tTicks = 6;" not in text:
+        if old_ctor in text:
+            text = text.replace(old_ctor, new_ctor, 1)
+        else:
+            print("[WARN] ofxModalWindow.cpp constructor block did not match", file=sys.stderr)
 
     old_set_theme = "    mAnimation.tTicks = theme->animation.speed * ofGetFrameRate();"
     new_set_theme = """    float modalFps = ofGetFrameRate();
@@ -141,8 +171,11 @@ if os.path.isfile(modal_cpp):
         modalFps = 60.0f;
     }
     mAnimation.tTicks = std::max(1, static_cast<int>(std::round(theme->animation.speed * modalFps)));"""
-    if "modalFps = ofGetTargetFrameRate();" not in text and old_set_theme in text:
-        text = text.replace(old_set_theme, new_set_theme, 1)
+    if "modalFps = ofGetTargetFrameRate();" not in text:
+        if old_set_theme in text:
+            text = text.replace(old_set_theme, new_set_theme, 1)
+        else:
+            print("[WARN] ofxModalWindow.cpp setTheme block did not match", file=sys.stderr)
 
     old_show = """void ofxModalWindow::show()
 {
@@ -168,11 +201,11 @@ if os.path.isfile(modal_cpp):
         closing->mState = HIDDEN;
         closing->mVisible = false;
         activeModal = nullptr;
-        ofRemoveListener(ofEvents().draw, closing, &ofxModalWindow::onDraw);
-        ofRemoveListener(ofEvents().update, closing, &ofxModalWindow::onUpdate);
-        ofRemoveListener(ofEvents().mouseMoved, closing, &ofxModalWindow::onMouseMove);
-        ofRemoveListener(ofEvents().mousePressed, closing, &ofxModalWindow::onMousePress);
-        ofRemoveListener(ofEvents().windowResized, closing, &ofxModalWindow::onWindowResize);
+        ofRemoveListener(ofEvents().draw, closing, &ofxModalWindow::onDraw, OF_EVENT_ORDER_AFTER_APP + 9999);
+        ofRemoveListener(ofEvents().update, closing, &ofxModalWindow::onUpdate, OF_EVENT_ORDER_AFTER_APP + 9999);
+        ofRemoveListener(ofEvents().mouseMoved, closing, &ofxModalWindow::onMouseMove, OF_EVENT_ORDER_AFTER_APP + 9999);
+        ofRemoveListener(ofEvents().mousePressed, closing, &ofxModalWindow::onMousePress, OF_EVENT_ORDER_AFTER_APP + 9999);
+        ofRemoveListener(ofEvents().windowResized, closing, &ofxModalWindow::onWindowResize, OF_EVENT_ORDER_AFTER_APP + 9999);
         closing->dispatchCallbacks(ofxModalEvent::HIDDEN);
     }
 // ensure we never show two at the same time //
@@ -199,6 +232,8 @@ if os.path.isfile(modal_cpp):
 }"""
     if old_show in text:
         text = text.replace(old_show, new_show, 1)
+    elif "closing->dispatchCallbacks(ofxModalEvent::HIDDEN);" not in text:
+        print("[WARN] ofxModalWindow.cpp show() block did not match", file=sys.stderr)
 
     old_animate = """void ofxModalWindow::animate()
 {
@@ -248,13 +283,14 @@ if os.path.isfile(modal_cpp):
             dispatchCallbacks(ofxModalEvent::SHOWN);
         }   else if (mState == FADING_OUT){
             mState = HIDDEN;
+            mVisible = false;
         // modal is closed, ok to show another one now //
             activeModal = nullptr;
-            ofRemoveListener(ofEvents().draw, this, &ofxModalWindow::onDraw);
-            ofRemoveListener(ofEvents().update, this, &ofxModalWindow::onUpdate);
-            ofRemoveListener(ofEvents().mouseMoved, this, &ofxModalWindow::onMouseMove);
-            ofRemoveListener(ofEvents().mousePressed, this, &ofxModalWindow::onMousePress);
-            ofRemoveListener(ofEvents().windowResized, this, &ofxModalWindow::onWindowResize);
+            ofRemoveListener(ofEvents().draw, this, &ofxModalWindow::onDraw, OF_EVENT_ORDER_AFTER_APP + 9999);
+            ofRemoveListener(ofEvents().update, this, &ofxModalWindow::onUpdate, OF_EVENT_ORDER_AFTER_APP + 9999);
+            ofRemoveListener(ofEvents().mouseMoved, this, &ofxModalWindow::onMouseMove, OF_EVENT_ORDER_AFTER_APP + 9999);
+            ofRemoveListener(ofEvents().mousePressed, this, &ofxModalWindow::onMousePress, OF_EVENT_ORDER_AFTER_APP + 9999);
+            ofRemoveListener(ofEvents().windowResized, this, &ofxModalWindow::onWindowResize, OF_EVENT_ORDER_AFTER_APP + 9999);
             dispatchCallbacks(ofxModalEvent::HIDDEN);
         }
     }
@@ -263,10 +299,23 @@ if os.path.isfile(modal_cpp):
 }"""
     if old_animate in text:
         text = text.replace(old_animate, new_animate, 1)
+    elif "const int totalTicks = std::max(1, mAnimation.tTicks);" not in text:
+        print("[WARN] ofxModalWindow.cpp animate() block did not match", file=sys.stderr)
 
-    if text != orig_modal:
+    # Idempotent upgrade for previously-patched ofxModalWindow.cpp files missing priority or mVisible = false
+    text = re.sub(
+        r'ofRemoveListener\((ofEvents\(\)\.\w+,\s*\w+,\s*&ofxModalWindow::\w+)\);',
+        r'ofRemoveListener(\1, OF_EVENT_ORDER_AFTER_APP + 9999);',
+        text
+    )
+    text = text.replace(
+        "        }   else if (mState == FADING_OUT){\n            mState = HIDDEN;\n        // modal is closed",
+        "        }   else if (mState == FADING_OUT){\n            mState = HIDDEN;\n            mVisible = false;\n        // modal is closed"
+    )
+
+    if text != norm:
         with open(modal_cpp, "w", encoding="utf-8") as f:
-            f.write(text)
+            f.write(text.replace("\n", newline))
         print("[OK] patched ofxModal/src/ofxModalWindow.cpp (animation ticks & lifecycle)")
 PYEOF
 

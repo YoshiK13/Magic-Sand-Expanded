@@ -43,7 +43,10 @@ void ofApp::setup() {
 	
 	// Retrieve variables
 	ofVec2f kinectRes = kinectProjector->getKinectRes();
-	ofVec2f projRes = ofVec2f(std::max(1, projWindow->getWidth()), std::max(1, projWindow->getHeight()));
+	ofVec2f projRes = projWindow
+		? ofVec2f(std::max(1, projWindow->getWidth()), std::max(1, projWindow->getHeight()))
+		: ofVec2f(800.0f, 600.0f);
+	initialProjRes = projRes;
 	ofRectangle kinectROI = kinectProjector->getKinectROI();
 	////mainWindowROI = ofRectangle(600, 30, 600, 450);
 	//mainWindowROI = ofRectangle(0, 0, 640, 480);
@@ -76,6 +79,10 @@ void ofApp::update() {
 	}
 
 	mapGameController.update();
+	boidGameController.setGuiInteractive(
+		kinectProjector->GetApplicationState() == KinectProjector::APPLICATION_STATE_RUNNING &&
+		mapGameController.isIdle() &&
+		!ofxModal::visible());
 	boidGameController.update();
 
 	// Ensure FBO writes in mainWindow context are visible before secondWindow reads shared textures
@@ -116,6 +123,16 @@ void ofApp::drawProjWindow(ofEventArgs &args)
 		glDeleteSync(fboSyncFence);
 		fboSyncFence = nullptr;
 	}
+	bool scaled = false;
+	if (projWindow && initialProjRes.x > 0.0f && initialProjRes.y > 0.0f) {
+		const int pw = projWindow->getWidth();
+		const int ph = projWindow->getHeight();
+		if (pw > 0 && ph > 0 && (pw != static_cast<int>(initialProjRes.x) || ph != static_cast<int>(initialProjRes.y))) {
+			ofPushMatrix();
+			ofScale(static_cast<float>(pw) / initialProjRes.x, static_cast<float>(ph) / initialProjRes.y);
+			scaled = true;
+		}
+	}
 	ofSetColor(255, 255, 255);
 	if (kinectProjector->GetApplicationState() == KinectProjector::APPLICATION_STATE_RUNNING)
 	{
@@ -124,6 +141,16 @@ void ofApp::drawProjWindow(ofEventArgs &args)
 		boidGameController.drawProjectorWindow();
 	}
 	kinectProjector->drawProjectorWindow();
+	if (scaled) {
+		ofPopMatrix();
+	}
+}
+
+void ofApp::onProjKeyPressed(ofKeyEventArgs& args)
+{
+	if (args.key == OF_KEY_F11 && !ofxModal::visible() && projWindow) {
+		projWindow->toggleFullscreen();
+	}
 }
 
 void ofApp::keyPressed(int key) 
@@ -132,7 +159,14 @@ void ofApp::keyPressed(int key)
 	{
 		return;
 	}
-	if (key == 'c')
+	if (key == OF_KEY_F11)
+	{
+		if (projWindow)
+		{
+			projWindow->toggleFullscreen();
+		}
+	}
+	else if (key == 'c')
 	{
 		kinectProjector->SaveKinectColorImage();
 	}
@@ -218,13 +252,21 @@ void ofApp::keyPressed(int key)
 	}
 	else if (key == 't')
 	{
-		mapGameController.setDebug(kinectProjector->getDumpDebugFiles());
-		mapGameController.RealTimeTestMe();
+		if (kinectProjector->GetApplicationState() == KinectProjector::APPLICATION_STATE_RUNNING &&
+			boidGameController.isIdle() && mapGameController.isIdle())
+		{
+			mapGameController.setDebug(kinectProjector->getDumpDebugFiles());
+			mapGameController.RealTimeTestMe();
+		}
 	}
 	else if (key == 'w')
 	{
-		mapGameController.setDebug(kinectProjector->getDumpDebugFiles());
-		mapGameController.DebugTestMe();
+		if (kinectProjector->GetApplicationState() == KinectProjector::APPLICATION_STATE_RUNNING &&
+			boidGameController.isIdle() && mapGameController.isIdle())
+		{
+			mapGameController.setDebug(kinectProjector->getDumpDebugFiles());
+			mapGameController.DebugTestMe();
+		}
 	}
 }
 
@@ -289,6 +331,10 @@ void ofApp::dragEvent(ofDragInfo dragInfo) {
 }
 
 void ofApp::exit() {
+	if (projWindow) {
+		ofRemoveListener(projWindow->events().draw, this, &ofApp::drawProjWindow);
+		ofRemoveListener(projWindow->events().keyPressed, this, &ofApp::onProjKeyPressed);
+	}
 	if (fboSyncFence != nullptr) {
 		glDeleteSync(fboSyncFence);
 		fboSyncFence = nullptr;

@@ -56,6 +56,7 @@ Vehicle::Vehicle(std::shared_ptr<KinectProjector> const& k, ofPoint slocation, o
 }
 
 void Vehicle::updateBeachDetection(){
+    if (!kinectProjector) return;
     // Find sandbox gradients and elevations in the next 10 steps of vehicle v, update vehicle variables
     ofPoint futureLocation;
     futureLocation = location;
@@ -64,8 +65,12 @@ void Vehicle::updateBeachDetection(){
     int i = 1;
     while (i < 10 && !beach)
     {
-        bool overwater = kinectProjector->elevationAtKinectCoord(futureLocation.x, futureLocation.y) > 0;
-        if ((overwater && liveInWater) || (!overwater && !liveInWater))
+        const float elev = kinectProjector->elevationAtKinectCoord(futureLocation.x, futureLocation.y);
+        if (elev <= -900.0f) {
+            break;
+        }
+        const bool onLand = (elev >= 0.0f);
+        if ((onLand && liveInWater) || (!onLand && !liveInWater))
         {
             beach = true;
             beachDist = i;
@@ -76,6 +81,14 @@ void Vehicle::updateBeachDetection(){
         futureLocation += velocity; // Go to next future location step
         i++;
     }
+}
+
+void Vehicle::setBorders(const ofRectangle& sborders)
+{
+    borders = sborders;
+    internalBorders = borders;
+    if (borders.width > minborderDist && borders.height > minborderDist)
+        internalBorders.scaleFromCenter((borders.width - minborderDist) / borders.width, (borders.height - minborderDist) / borders.height);
 }
 
 ofPoint Vehicle::bordersEffect(){
@@ -157,11 +170,12 @@ ofPoint Vehicle::seekMotherEffect(){
     float d = desired.length();
     desired.normalize();
     
-    //If we are closer than XX pixels slow down
+    //If we are closer than 10 pixels slow down smoothly
     if (d < 10) {
-        desired *= ofMap(d,0,100,0,topSpeed);
+        desired *= ofMap(d, 0, 10, 0, topSpeed, true);
         mother = true;
     } else {
+        mother = false;
         //Otherwise, proceed at maximum speed.
         desired *= topSpeed;
     }
@@ -187,9 +201,9 @@ ofPoint Vehicle::arrivalEffect(ofPoint target)
 	float d = desired.length();
 	desired.normalize();
 
-	//If we are closer than XX pixels slow down
+	//If we are closer than 10 pixels slow down smoothly
 	if (d < 10) {
-		desired *= ofMap(d, 0, 100, 0, topSpeed);
+		desired *= ofMap(d, 0, 10, 0, topSpeed, true);
 	}
 	else {
 		//Otherwise, proceed at maximum speed.
@@ -231,12 +245,14 @@ int Vehicle::GetTimeStamp()
 }
 
 void Vehicle::update(){
+    if (!kinectProjector) return;
     projectorCoord = kinectProjector->kinectCoordToProjCoord(location.x, location.y);
     if (!mother || velocity.lengthSquared() != 0)
     {
-        velocity += globalVelocityChange;
+        const float dtScale = std::clamp(static_cast<float>(ofGetLastFrameTime()) * 60.0f, 0.1f, 3.0f);
+        velocity += globalVelocityChange * dtScale;
         velocity.limit(topSpeed);
-        location += velocity;
+        location += velocity * dtScale;
         globalVelocityChange *= 0;
         
         float desiredAngle = ofRadToDeg(atan2(velocity.y,velocity.x));
@@ -247,6 +263,11 @@ void Vehicle::update(){
             angleChange /= topSpeed;
         angleChange = std::max(std::min(angleChange, maxRotation), -maxRotation);
         angle += angleChange;
+        if (angle > 180.0f) {
+            angle = std::fmod(angle + 180.0f, 360.0f) - 180.0f;
+        } else if (angle < -180.0f) {
+            angle = std::fmod(angle - 180.0f, 360.0f) + 180.0f;
+        }
     }
 }
 
@@ -283,7 +304,7 @@ void Fish::UpdateAgeAndSize()
 	int currentAge = getCurrentAge();
 	float minSize = 1;
 	float maxSize = 6;
-	double sz = ofMap(currentAge, 0, maxAge, minSize, maxSize);
+	double sz = ofMap(currentAge, 0, maxAge, minSize, maxSize, true);
 	setSizeAndSpeed(sz);
 }
 
@@ -382,90 +403,69 @@ ofPoint Fish::fleeEffect(std::vector<DangerousBOID>& dangers)
 }
 
 
-ofPoint Fish::separateEffect(vector<Fish>& vehicles)
+void Fish::computeFlockingForces(std::vector<Fish>& vehicles)
 {
-	ofPoint velocityChange;
-	int count = 0;
+	const float neighbordist = 10.0f + size;
+	const float neighbordistSq = neighbordist * neighbordist;
+
+	ofPoint sepSum;
+	ofPoint alignSum;
+	ofPoint cohSum;
+	int sepCount = 0;
+	int neighborCount = 0;
+
 	for (const auto& other : vehicles)
 	{
-		const float sepDist = (size + other.size) * 1.5f;
-		const ofPoint diff = location - other.getLocation();
+		const ofPoint& otherLoc = other.getLocation();
+		const ofPoint diff = location - otherLoc;
 		const float dSq = diff.lengthSquared();
-		if ((dSq > 0.0f) && (dSq < sepDist * sepDist)) {
-			const float d = std::sqrt(dSq);
-			velocityChange += diff / (d * d);
-			count++;
-		}
-	}
-	if (count > 0) {
-		velocityChange /= count;
-		velocityChange.normalize();
-		velocityChange *= topSpeed;
+		if (dSq <= 0.0f)
+			continue;
 
-		velocityChange -= velocity;
-		velocityChange.limit(maxVelocityChange);
-	}
-	return velocityChange;
-}
-
-//// For every nearby boid in the system, calculate the average velocity
-ofPoint Fish::alignEffect(std::vector<Fish>& vehicles)
-{
-	const float neighbordist = 10.0f + size;
-	const float neighbordistSq = neighbordist * neighbordist;
-	ofPoint velocityChange;
-
-	int count = 0;
-	for (const auto& other : vehicles)
-	{
-		const float dSq = (location - other.getLocation()).lengthSquared();
-
-		if ((dSq > 0.0f) && (dSq < neighbordistSq)) 
+		const float sepDist = (size + other.size) * 1.5f;
+		if (dSq < sepDist * sepDist)
 		{
-			velocityChange += other.velocity;
-			count++;
+			sepSum += diff / dSq;
+			sepCount++;
 		}
-	}
-	if (count > 0) {
-		velocityChange /= count;
-		velocityChange.normalize();
-		velocityChange *= topSpeed;
-
-		velocityChange -= velocity;
-		velocityChange.limit(maxVelocityChange);
-	}
-	return velocityChange;
-}
-
-
-ofPoint Fish::cohesionEffect(std::vector<Fish>& vehicles)
-{
-	const float neighbordist = 10.0f + size;
-	const float neighbordistSq = neighbordist * neighbordist;
-	ofPoint velocityChange;
-	ofPoint desired;
-
-	int count = 0;
-	for (const auto& other : vehicles)
-	{
-		const float dSq = (location - other.getLocation()).lengthSquared();
-
-		if ((dSq > 0.0f) && (dSq < neighbordistSq))
+		if (dSq < neighbordistSq)
 		{
-			desired += other.location;
-			count++;
+			alignSum += other.velocity;
+			cohSum += otherLoc;
+			neighborCount++;
 		}
 	}
-	if (count > 0) {
-		desired /= count;
-		velocityChange = desired - location;
-		velocityChange.normalize();
-		velocityChange *= topSpeed;
 
-		velocityChange -= velocity;
-		velocityChange.limit(maxVelocityChange);
+	separateF = ofVec2f(0);
+	if (sepCount > 0)
+	{
+		sepSum /= sepCount;
+		sepSum.normalize();
+		sepSum *= topSpeed;
+		sepSum -= velocity;
+		sepSum.limit(maxVelocityChange);
+		separateF = sepSum;
 	}
-	return velocityChange;
+
+	alignF = ofVec2f(0);
+	cohesionF = ofVec2f(0);
+	if (neighborCount > 0)
+	{
+		alignSum /= neighborCount;
+		alignSum.normalize();
+		alignSum *= topSpeed;
+		alignSum -= velocity;
+		alignSum.limit(maxVelocityChange);
+		alignF = 0.5f * alignSum;
+
+		cohSum /= neighborCount;
+		ofPoint cohDesired = cohSum - location;
+		cohDesired.normalize();
+		cohDesired *= topSpeed;
+		cohDesired -= velocity;
+		cohDesired.limit(maxVelocityChange);
+		cohesionF = 0.2f * cohDesired;
+	}
 }
 
 
@@ -478,9 +478,7 @@ void Fish::applyBehaviours(bool seekMother, std::vector<Fish>& vehicles, std::ve
 	UpdateAgeAndSize();
 	updateBeachDetection();
 
-	alignF = 0.5 * alignEffect(vehicles);
-	cohesionF = 0.2 * cohesionEffect(vehicles);
-	separateF = separateEffect(vehicles);
+	computeFlockingForces(vehicles);
     seekF = ofVec2f(0);
     if (seekMother)
         seekF = seekMotherEffect();
@@ -527,6 +525,7 @@ void Fish::applyBehaviours(bool seekMother, std::vector<Fish>& vehicles, std::ve
 
 void Fish::draw()
 {
+    ofPushStyle();
     ofPushMatrix();
     ofTranslate(projectorCoord);
 	if (DrawFlipped)
@@ -534,15 +533,15 @@ void Fish::draw()
 	else
 		ofRotateDeg(angle);
 
-    // Compute tail angle
-    float nv = 0.5;//velocity.lengthSquared()/10; // Tail movement amplitude
-    float fact = 50+250*velocity.length()/topSpeed;
-    float tailangle = nv/25 * (abs(((int)(ofGetElapsedTimef()*fact) % 100) - 50)-25);
+    // Compute tail angle safely
+    float nv = 0.5f;
+    float speedRatio = (topSpeed > 1e-6f) ? (velocity.length() / topSpeed) : 0.0f;
+    float fact = 50.0f + 250.0f * speedRatio;
+    float phase = std::fmod(ofGetElapsedTimef() * fact, 100.0f);
+    float tailangle = nv / 25.0f * (std::abs(phase - 50.0f) - 25.0f);
     
     // Color of the fish
-    nv = 255;
-    fact = 50;
-    float hsb = nv/50 * (abs(((int)(ofGetElapsedTimef()*fact) % 100) - 50));
+    float hsb = (255.0f / 50.0f) * std::abs(std::fmod(ofGetElapsedTimef() * 50.0f, 100.0f) - 50.0f);
     
     // Fish scale
     float sc = size;
@@ -561,20 +560,21 @@ void Fish::draw()
     fish.curveTo( ofPoint(-fishLength-tailSize*cos(tailangle-0.8), tailSize*sin(tailangle-0.8)));
     fish.curveTo( ofPoint(-fishLength-tailSize*cos(tailangle-0.8), tailSize*sin(tailangle-0.8)));
     fish.close();
-    ofSetLineWidth(2.0);
+    ofSetLineWidth(ofIsGLProgrammableRenderer() ? 1.0f : 2.0f);
     ofColor c = ofColor(180,180,180);
-    ofSetColor(c);
     if (mother)
     {
-        c.setHsb((int)hsb, 255, 255); // rainbow
+        c.setHsb(static_cast<int>(hsb), 255, 255); // rainbow
+        ofSetColor(c);
         ofFill();
     } else {
+        ofSetColor(c);
         ofNoFill();
     }
     fish.draw();
     if (mother)
     {
-        c.setHsb(255-(int)hsb, 255, 255); // rainbow
+        c.setHsb(255 - static_cast<int>(hsb), 255, 255); // rainbow
         ofSetColor(c);
     }
 	if (DeathAge - getCurrentAge() < 10)
@@ -598,8 +598,8 @@ void Fish::draw()
 	}
 
 	ofDrawCircle(0, 0, sc*0.5);
-    ofNoFill();
     ofPopMatrix();
+    ofPopStyle();
 }
 
 void Fish::setSizeAndSpeed(double sz)
@@ -637,7 +637,7 @@ void Rabbit::setup(){
     velocityIncreaseStep = 2;
     maxStraightPath = 20;
     currentStraightPathLength = 0;
-    minVelocity = velocityIncreaseStep;
+    minVelocity = 0.3f;
     
     minWaitingTime = 2;
     maxWaitingTime = 10;
@@ -678,22 +678,15 @@ ofPoint Rabbit::wanderEffect(){
 void Rabbit::applyBehaviours(bool seekMother, std::vector<Rabbit>& vehicles){
     updateBeachDetection();
     
-    //    separateF = separateEffect(vehicles);
     seekF = ofVec2f(0);
     if (seekMother)
         seekF = seekMotherEffect();
     bordersF = bordersEffect();
     slopesF = slopesEffect();
-    wanderF = wanderEffect();
     
-    ofPoint littleSlopeF = slopesF;
-    
-    //    separateF*=1;//2;
     seekF *= 1;
-    bordersF *=0.5;
-    slopesF *= 2;//2;
-    wanderF *= 1;// Used to introduce some randomness in the direction changes
-    littleSlopeF *= 1;
+    bordersF *= 0.5;
+    slopesF *= 2;
     
     float currDir = ofDegToRad(angle);
     ofPoint oldDir = ofVec2f(cos(currDir), sin(currDir));
@@ -705,8 +698,6 @@ void Rabbit::applyBehaviours(bool seekMother, std::vector<Rabbit>& vehicles){
         waitCounter++;
         if (waitCounter > waitTime){
             setWait = false;
-            // Compute a new direction
-            //            oldDir.scale(topSpeed);
             wanderF = wanderEffect();
             ofPoint newDir;
             if (seekF.lengthSquared() == 0){
@@ -715,11 +706,10 @@ void Rabbit::applyBehaviours(bool seekMother, std::vector<Rabbit>& vehicles){
                 newDir = seekF;
             }
 
-            //            newDir +=littleSlopeF;
             if (border)
-                newDir +=bordersF;
+                newDir += bordersF;
             if (beach)
-                newDir +=slopesF;
+                newDir += slopesF;
             
             newDir.scale(velocityIncreaseStep);
             applyVelocityChange(newDir);
@@ -734,10 +724,10 @@ void Rabbit::applyBehaviours(bool seekMother, std::vector<Rabbit>& vehicles){
             
             applyVelocityChange(oldDir); // Just accelerate
             currentStraightPathLength++;
-        } else { // Wee need to decelerate and then change direction
+        } else { // We need to decelerate and then change direction
             if (velocity.lengthSquared() > minVelocity*minVelocity) // We are not stopped yet
             {
-                applyVelocityChange(-oldDir); // Just deccelerate
+                applyVelocityChange(-oldDir); // Just decelerate
             } else {
                 velocity = ofPoint(0);
                 setWait = true;
@@ -752,6 +742,7 @@ void Rabbit::applyBehaviours(bool seekMother, std::vector<Rabbit>& vehicles){
 
 void Rabbit::draw()//, std::vector<ofVec2f> forces)
 {
+    ofPushStyle();
     ofPushMatrix();
     ofTranslate(projectorCoord);
 	if (DrawFlipped)
@@ -769,11 +760,9 @@ void Rabbit::draw()//, std::vector<ofVec2f> forces)
     ofColor c2 = ofColor(0);
     if (mother)
     {
-        float nv = 255;
-        int fact = 50;
-        float hsb = nv/50 * (abs(((int)(ofGetElapsedTimef()*fact) % 100) - 50));
-        c1.setHsb((int)hsb, 255, 255); // rainbow
-        c2.setHsb(255-(int)hsb, 255, 255);
+        float hsb = (255.0f / 50.0f) * std::abs(std::fmod(ofGetElapsedTimef() * 50.0f, 100.0f) - 50.0f);
+        c1.setHsb(static_cast<int>(hsb), 255, 255); // rainbow
+        c2.setHsb(255 - static_cast<int>(hsb), 255, 255);
     }
     
     ofPath body;
@@ -813,10 +802,8 @@ void Rabbit::draw()//, std::vector<ofVec2f> forces)
     ofSetColor(c1);
     ofDrawCircle(8.5*sc, 0, 1*sc);
 
-    ofSetColor(255);
-    ofNoFill();
-
     ofPopMatrix();
+    ofPopStyle();
 }
 
 
@@ -849,8 +836,8 @@ void Shark::locatePray(std::vector<Fish>& vehicles)
 	int huntRadius = size * 3;
 
 	prayID = -1;
-	int praySize = 3; // Minimum size to hunt 
-	for (int i = 0; i < vehicles.size(); i++)
+	double praySize = 3.0; // Minimum size to hunt 
+	for (size_t i = 0; i < vehicles.size(); i++)
 	{
 		float d = (location - vehicles[i].getLocation()).length();
 		if ((d > 0) && (d < huntRadius)) 
@@ -858,7 +845,7 @@ void Shark::locatePray(std::vector<Fish>& vehicles)
 			if (vehicles[i].getSize() > praySize)
 			{
 				praySize = vehicles[i].getSize();
-				prayID = i;
+				prayID = static_cast<int>(i);
 			}
 		}
 	}
@@ -873,7 +860,7 @@ void Shark::locatePray(std::vector<Fish>& vehicles)
 // https://gamedevelopment.tutsplus.com/tutorials/understanding-steering-behaviors-pursuit-and-evade--gamedev-2946
 ofPoint Shark::huntEffect(std::vector<Fish>& vehicles)
 {
-	if (prayID >= vehicles.size() || prayID == -1 || GetTimeStamp() - timeAtHuntStart > 10)
+	if (prayID < 0 || prayID >= static_cast<int>(vehicles.size()) || GetTimeStamp() - timeAtHuntStart > 10)
 	{
 		// Something happened to the target or you have been hunting for too long
 		prayID = -1;
@@ -889,16 +876,17 @@ ofPoint Shark::huntEffect(std::vector<Fish>& vehicles)
 	if (d < (targetSize+size) / 2)
 	{
 		// eat the fish!
-		hunger -= targetSize;
-		// currently just make the Pray fish very small - for testing
-//		vehicles[prayID].setSize(2);
+		const int t = GetTimeStamp();
+		hunger -= static_cast<int>(std::round(targetSize));
+		timeAtLastMeal = std::min(t, timeAtLastMeal + static_cast<int>(std::round(targetSize * 5.0f)));
 		vehicles[prayID].reSpawn(vehicles);
 
-		if (hunger < 0)
+		if (hunger <= 0)
 		{
 			hunger = 0;
-			isHunting = 0;
-			timeAtLastMeal = GetTimeStamp();
+			isHunting = false;
+			prayID = -1;
+			timeAtLastMeal = t;
 		}
 		else
 		{
@@ -973,6 +961,7 @@ void Shark::reSpawn(std::vector<Fish>& vehicles)
 	hunger = 0;
 	isHunting = false;
 	prayID = -1;
+	huntF.set(0, 0);
 	timeAtLastMeal = GetTimeStamp();
 
 	size = ofRandom(minSize, maxSize);
@@ -984,6 +973,7 @@ void Shark::applyBehaviours(std::vector<Fish>& vehicles)
 	updateBeachDetection();
 
 	setSizeAndSpeed(size);
+	huntF.set(0, 0);
 	if (!isHunting)
 	{
 		int t = GetTimeStamp();
@@ -1006,7 +996,6 @@ void Shark::applyBehaviours(std::vector<Fish>& vehicles)
 	{
 		// Die of hunger
 		reSpawn(vehicles);
-
 	}
 
 
@@ -1048,6 +1037,7 @@ void Shark::applyBehaviours(std::vector<Fish>& vehicles)
 
 void Shark::draw()
 {
+	ofPushStyle();
 	ofPushMatrix();
 	ofTranslate(projectorCoord);
 	if (DrawFlipped)
@@ -1055,15 +1045,12 @@ void Shark::draw()
 	else
 		ofRotateDeg(angle);
 
-	// Compute tail angle
-	float nv = 0.5;//velocity.lengthSquared()/10; // Tail movement amplitude
-	float fact = 50 + 250 * velocity.length() / topSpeed;
-	float tailangle = nv / 25 * (abs(((int)(ofGetElapsedTimef()*fact) % 100) - 50) - 25);
-
-	// Color of the fish
-	nv = 255;
-	fact = 50;
-//	float hsb = nv / 50 * (abs(((int)(ofGetElapsedTimef()*fact) % 100) - 50));
+	// Compute tail angle safely
+	float nv = 0.5f;
+	float speedRatio = (topSpeed > 1e-6f) ? (velocity.length() / topSpeed) : 0.0f;
+	float fact = 50.0f + 250.0f * speedRatio;
+	float phase = std::fmod(ofGetElapsedTimef() * fact, 100.0f);
+	float tailangle = nv / 25.0f * (std::abs(phase - 50.0f) - 25.0f);
 
 	// Fish scale
 	float sc = size;
@@ -1082,14 +1069,13 @@ void Shark::draw()
 	fish.curveTo(ofPoint(-fishLength - tailSize*cos(tailangle - 0.8), tailSize*sin(tailangle - 0.8)));
 	fish.curveTo(ofPoint(-fishLength - tailSize*cos(tailangle - 0.8), tailSize*sin(tailangle - 0.8)));
 	fish.close();
-	ofSetLineWidth(2.0);
+	ofSetLineWidth(ofIsGLProgrammableRenderer() ? 1.0f : 2.0f);
 
 
 	ofColor c = ofColor(255);
 	ofColor StomachCol = ofColor(255);
 	if (isHunting)
 	{
-//		c.setHsb((int)hsb, 255, 255); // rainbow
 		// Red when hunting
 		StomachCol = ofColor(255, 0, 0);
 	}
@@ -1105,15 +1091,10 @@ void Shark::draw()
 	ofSetColor(c);
 	ofFill();
 	fish.draw();
-	//if (isHunting)
-	//{
-	//	c.setHsb(255 - (int)hsb, 255, 255); // rainbow
-	//	ofSetColor(c);
-	//}
 	ofSetColor(StomachCol);
 	ofDrawCircle(0, 0, sc*0.5);
-	ofNoFill();
 	ofPopMatrix();
+	ofPopStyle();
 }
 
 ofPoint Shark::wanderEffect()
