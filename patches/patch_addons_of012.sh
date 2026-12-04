@@ -17,9 +17,15 @@ echo "==> Patching addons in: $ADDONS_DIR"
 # 1. ofxKinect: open FREENECT_DEVICE_CAMERA only (fixes K4W Model 1473)
 KINECT_CPP="$ADDONS_DIR/ofxKinect/src/ofxKinect.cpp"
 if [ -f "$KINECT_CPP" ]; then
-    sed -i.bak 's/FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA/FREENECT_DEVICE_CAMERA/g' "$KINECT_CPP"
-    rm -f "${KINECT_CPP}.bak"
-    echo "[OK] ofxKinect patched (FREENECT_DEVICE_CAMERA)"
+    if grep -q "FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA" "$KINECT_CPP"; then
+        sed -i.bak 's/FREENECT_DEVICE_MOTOR | FREENECT_DEVICE_CAMERA/FREENECT_DEVICE_CAMERA/g' "$KINECT_CPP"
+        rm -f "${KINECT_CPP}.bak"
+        echo "[OK] ofxKinect patched (FREENECT_DEVICE_CAMERA)"
+    elif grep -q "FREENECT_DEVICE_CAMERA" "$KINECT_CPP"; then
+        echo "[OK] ofxKinect already patched (FREENECT_DEVICE_CAMERA)"
+    else
+        echo "[WARN] ofxKinect pattern not found in $KINECT_CPP" >&2
+    fi
 fi
 
 # 2. libfreenect (Linux): auto-detach kernel driver (gspca_kinect / snd_usb_audio) on all interface claims
@@ -56,9 +62,15 @@ fi
 # 3. ofxCv: C++20 forbids template-id on constructor declaration Tracker<T>()
 TRACKER_H="$ADDONS_DIR/ofxCv/libs/ofxCv/include/ofxCv/Tracker.h"
 if [ -f "$TRACKER_H" ]; then
-    sed -i.bak 's/Tracker<T>()/Tracker()/g' "$TRACKER_H"
-    rm -f "${TRACKER_H}.bak"
-    echo "[OK] ofxCv Tracker.h patched (Tracker())"
+    if grep -q "Tracker<T>()" "$TRACKER_H"; then
+        sed -i.bak 's/Tracker<T>()/Tracker()/g' "$TRACKER_H"
+        rm -f "${TRACKER_H}.bak"
+        echo "[OK] ofxCv Tracker.h patched (Tracker())"
+    elif grep -q "Tracker()" "$TRACKER_H"; then
+        echo "[OK] ofxCv Tracker.h already patched (Tracker())"
+    else
+        echo "[WARN] ofxCv Tracker.h pattern not found in $TRACKER_H" >&2
+    fi
 fi
 
 # 4. ofxDatGui, ofxModal, ofxParagraph: C++17/C++20 std:: qualifications and headers

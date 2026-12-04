@@ -113,7 +113,7 @@ public:
     }
     
     void setMaxOffset(float newMaxOffset){
-        maxOffset = newMaxOffset;
+        maxOffset = ofClamp(newMaxOffset, 0.0f, initialValue - 1.0f);
     }
     
     void setSpatialFiltering(bool newspatialFilter){

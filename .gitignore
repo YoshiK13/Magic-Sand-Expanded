@@ -267,3 +267,7 @@ paket-files/
 # JetBrains Rider
 .idea/
 *.sln.iml
+
+# User-generated runtime calibration and Kinect settings (first-run must start uncalibrated)
+bin/data/settings/calibration.xml
+bin/data/settings/kinectProjectorSettings.xml

@@ -169,9 +169,10 @@ mkdir -p AppDir/usr/share/magic-sand/data
 # 1. Copy executable binary
 cp bin/Magic-Sand AppDir/usr/bin/
 
-# 2. Copy master data template to usr/share/magic-sand/data
+# 2. Copy master data template to usr/share/magic-sand/data (never bake local calibration/kinect settings)
 mkdir -p AppDir/usr/share/magic-sand/data
 cp -r bin/data/. AppDir/usr/share/magic-sand/data/
+rm -f AppDir/usr/share/magic-sand/data/settings/calibration.xml AppDir/usr/share/magic-sand/data/settings/kinectProjectorSettings.xml
 
 # 3. Include Kinect system permissions setup script
 cp /workspace/setup_kinect_linux.sh AppDir/usr/bin/setup_kinect_linux.sh
@@ -216,8 +217,6 @@ echo "Purging system/hardware libraries that must come from the host..."
 rm -f AppDir/usr/lib/libudev*           # Interface with systemd-udevd (netlink, must match host)
 rm -f AppDir/usr/lib/libusb*            # Direct USB kernel communication (must match host)
 rm -f AppDir/usr/lib/libsystemd*        # systemd IPC communication (must match host)
-# NOTE: Do NOT remove libselinux.so.1 because bundled libgio-2.0 requires it,
-# and distributions like Arch Linux / EndeavourOS do not include it by default.
 
 # --- GPU drivers (NEVER bundle - each vendor provides proprietary/Mesa drivers) ---
 rm -f AppDir/usr/lib/libGL.so*          # OpenGL dispatch (NVIDIA/Mesa)
@@ -265,10 +264,23 @@ rm -f AppDir/usr/lib/librt.so* AppDir/usr/lib/librt-*.so
 rm -f AppDir/usr/lib/libm.so*
 rm -f AppDir/usr/lib/ld-linux*
 
+# --- Host GLib / compression / ELF / FFI stack (avoid symbol conflicts with host Mesa LLVM, Wayland, GTK/GIO) ---
+rm -f AppDir/usr/lib/libglib-2.0*
+rm -f AppDir/usr/lib/libgobject-2.0*
+rm -f AppDir/usr/lib/libgmodule-2.0*
+rm -f AppDir/usr/lib/libgio-2.0*
+rm -f AppDir/usr/lib/libffi*
+rm -f AppDir/usr/lib/libzstd*
+rm -f AppDir/usr/lib/libelf*
+rm -f AppDir/usr/lib/libdw*
+rm -f AppDir/usr/lib/liblzma*
+rm -f AppDir/usr/lib/libpcre*
+rm -f AppDir/usr/lib/libp11-kit*
+
 echo "[OK] System library purge complete."
 
 # 6c. Automated post-purge audit
-FORBIDDEN_LIBS=$(find AppDir/usr/lib -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' | grep -E '^(libGL\.|libGLX|libEGL|libOpenGL|libglapi|libGLdispatch|libdrm|libgbm|libvulkan|libX11|libxcb|libXext|libXrandr|libXi\.|libXcursor|libXinerama|libXxf86vm|libXfixes|libXdamage|libXcomposite|libXrender|libXau|libXdmcp|libxshmfence|libwayland|libxkbcommon|libstdc\+\+\.|libgcc_s\.|libgomp\.|libusb|libudev|libsystemd)' || true)
+FORBIDDEN_LIBS=$(find AppDir/usr/lib -maxdepth 1 \( -type f -o -type l \) -printf '%f\n' | grep -E '^(libGL\.|libGLX|libEGL|libOpenGL|libglapi|libGLdispatch|libdrm|libgbm|libvulkan|libX11|libxcb|libXext|libXrandr|libXi\.|libXcursor|libXinerama|libXxf86vm|libXfixes|libXdamage|libXcomposite|libXrender|libXau|libXdmcp|libxshmfence|libwayland|libxkbcommon|libstdc\+\+\.|libgcc_s\.|libgomp\.|libusb|libudev|libsystemd|libglib-2\.0|libgobject-2\.0|libgmodule-2\.0|libgio-2\.0|libffi\.|libzstd\.|libelf\.|libdw\.|liblzma\.|libpcre2?\.|libp11-kit\.)' || true)
 if [ -n "$FORBIDDEN_LIBS" ]; then
     echo "ERROR: Forbidden host libraries still present in AppDir/usr/lib:"
     echo "$FORBIDDEN_LIBS"
@@ -293,10 +305,10 @@ fi
 export APPDIR="$HERE"
 export PATH="$HERE/usr/bin:$PATH"
 
-# NOTE: LD_LIBRARY_PATH is intentionally NOT exported globally during script
-# setup to prevent bundled libraries (such as libselinux) from conflicting
-# with native host binaries (e.g., mkdir, cp, chmod, udevadm).
-# It is exported right before launching the Magic Sand binary.
+# NOTE: LD_LIBRARY_PATH is intentionally NOT exported anywhere in AppRun.
+# AppDir/usr/bin/Magic-Sand uses DT_RUNPATH=$ORIGIN/../lib (and bundled .so
+# files use $ORIGIN), preventing bundled libraries from overriding host
+# Mesa/LLVM, Wayland, GTK, or system utilities.
 
 # ==============================================================================
 # Smart Multi-GPU Selection & CLI Flags
@@ -305,7 +317,6 @@ GPU_MODE="auto"
 RUN_DIAGNOSTICS=false
 RUN_SETUP=false
 RUN_UNINSTALL=false
-USE_WAYLAND_NATIVE=false
 APP_ARGS=()
 
 print_usage() {
@@ -320,7 +331,6 @@ Options:
   --gpu=mesa          Force Mesa GLX provider (__GLX_VENDOR_LIBRARY_NAME=mesa)
   --gpu=software      Force Mesa software rasterizer (LIBGL_ALWAYS_SOFTWARE=1)
   --gl2               Force legacy OpenGL 2.1 compatibility renderer (instead of GL 3.2 Core)
-  --wayland           Allow native Wayland backend (note: bundled GLFW 3.3 defaults to X11/XWayland)
   --diagnostics       Print system GPU, display session, USB/Kinect, and library linkage info, then exit
   --setup             Configure Kinect udev rules and 128 MB USB kernel buffer (alias: --setup-kinect)
   --uninstall         Remove Kinect udev rules and USB buffer config (alias: --uninstall-kinect)
@@ -332,9 +342,6 @@ for arg in "$@"; do
     case "$arg" in
         --gpu=auto|--gpu=nvidia|--gpu=mesa|--gpu=software)
             GPU_MODE="${arg#--gpu=}"
-            ;;
-        --wayland)
-            USE_WAYLAND_NATIVE=true
             ;;
         --gl2)
             APP_ARGS+=("--gl2")
@@ -357,13 +364,6 @@ for arg in "$@"; do
             ;;
     esac
 done
-
-# On Wayland, GLFW X11/XWayland is needed so multi-monitor projector placement works reliably
-if [ "$USE_WAYLAND_NATIVE" = false ]; then
-    if [ -n "$WAYLAND_DISPLAY" ] || [ "$XDG_SESSION_TYPE" = "wayland" ]; then
-        export GLFW_PLATFORM="${GLFW_PLATFORM:-x11}"
-    fi
-fi
 
 case "$GPU_MODE" in
     nvidia)
@@ -438,8 +438,8 @@ if [ "$RUN_DIAGNOSTICS" = true ]; then
         ldconfig -p 2>/dev/null | grep "libusb-1.0.so.0" || echo "[WARN] libusb-1.0.so.0 not found in ldconfig cache (install libusb-1.0-0 / libusb)"
         ldconfig -p 2>/dev/null | grep "libgomp.so.1" || echo "[WARN] libgomp.so.1 not found in ldconfig cache (install libgomp1 / gcc-libs)"
     fi
-    echo "--- Bundled vs Host Shared Library Resolution (ldd) ---"
-    LDD_OUT=$(LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$HERE/usr/bin/Magic-Sand" 2>&1 || true)
+    echo "--- Bundled vs Host Shared Library Resolution (ldd via RUNPATH) ---"
+    LDD_OUT=$(ldd "$HERE/usr/bin/Magic-Sand" 2>&1 || true)
     echo "$LDD_OUT"
     if echo "$LDD_OUT" | grep -q "not found"; then
         echo "WARNING: Missing shared libraries detected above!"
@@ -666,10 +666,9 @@ if [ -d "$TEMPLATE_DATA" ]; then
     cp -rn "$TEMPLATE_DATA/." "$DATA_ROOT/" 2>/dev/null || true
 fi
 
-# Guarantee that vital XML configuration files exist and are not empty
+# Guarantee that vital static XML configuration files exist and are not empty
+# (Do NOT copy pre-baked calibration.xml or kinectProjectorSettings.xml so first-run starts clean)
 for XML_REL in \
-    "settings/calibration.xml" \
-    "settings/kinectProjectorSettings.xml" \
     "settings/sandSurfaceRendererSettings.xml" \
     "mapGame/ReferenceData/MapReferenceSettings.xml" \
     "colorMaps/HeightColorMap.xml"
@@ -693,10 +692,7 @@ echo "[Magic Sand] Active data directory: $DATA_ROOT"
 # Change working directory to data container (so relative paths 'data/...' resolve)
 cd "$DATA_CONTAINER"
 
-# Export runtime library path for the Magic Sand binary
-export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-
-# Execute the Magic Sand binary forwarding remaining arguments
+# Execute the Magic Sand binary (uses embedded $ORIGIN/../lib RUNPATH; avoid global LD_LIBRARY_PATH)
 exec "$HERE/usr/bin/Magic-Sand" "${APP_ARGS[@]}"
 APPRUN_EOF
 chmod +x AppDir/AppRun
@@ -704,7 +700,7 @@ chmod +x AppDir/AppRun
 # 8. Create final AppImage with appimagetool
 echo "Packaging AppImage with appimagetool..."
 export APPIMAGE_EXTRACT_AND_RUN=1
-/opt/appimage/appimagetool-x86_64.AppImage AppDir Magic-Sand-x86_64.AppImage
+ARCH=x86_64 /opt/appimage/appimagetool-x86_64.AppImage AppDir Magic-Sand-x86_64.AppImage
 [ ! "Magic-Sand-x86_64.AppImage" -ef "/workspace/Magic-Sand-x86_64.AppImage" ] && mv Magic-Sand-x86_64.AppImage /workspace/ || true
 chmod 755 /workspace/Magic-Sand-x86_64.AppImage
 

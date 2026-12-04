@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 ***********************************************************************/
 
 #include "ColorMap.h"
+#include <filesystem>
 
 bool ColorMap::updateColormap() {
     if (heightMapKeys.size() < 2) {
@@ -195,7 +196,8 @@ bool ColorMap::loadFile(string filename) {
 }
 
 bool ColorMap::saveFile(string filename) {
-    std::string dir = ofFilePath::getEnclosingDirectory(ofToDataPath(filename, true), false);
+    std::string resolved = ofToDataPath(filename, true);
+    std::string dir = ofFilePath::getEnclosingDirectory(resolved, false);
     if (!dir.empty() && !ofDirectory::doesDirectoryExist(dir, false)) {
         ofDirectory::createDirectory(dir, false, true);
     }
@@ -215,11 +217,30 @@ bool ColorMap::saveFile(string filename) {
         positions.popTag();//pop position
     }
     positions.popTag(); //pop position
-    bool saved = positions.saveFile(filename);
-    if (!saved) {
-        ofLogError("ColorMap") << "Failed to save colormap to " << ofToDataPath(filename, true);
+    std::filesystem::path targetPath(resolved);
+    std::filesystem::path tmpPath = targetPath;
+    tmpPath += ".tmp";
+    if (!positions.saveFile(tmpPath.string())) {
+        std::error_code rmEc;
+        std::filesystem::remove(tmpPath, rmEc);
+        ofLogError("ColorMap") << "Failed to save colormap to " << resolved;
+        return false;
     }
-    return saved;
+    std::error_code ec;
+    std::filesystem::rename(tmpPath, targetPath, ec);
+    if (ec) {
+        std::error_code rmEc;
+        std::filesystem::remove(targetPath, rmEc);
+        ec.clear();
+        std::filesystem::rename(tmpPath, targetPath, ec);
+    }
+    if (ec) {
+        std::error_code rmEc;
+        std::filesystem::remove(tmpPath, rmEc);
+        ofLogError("ColorMap") << "Failed to finalize colormap save to " << resolved;
+        return false;
+    }
+    return true;
 }
 
 bool ColorMap::createFile(string filename) {

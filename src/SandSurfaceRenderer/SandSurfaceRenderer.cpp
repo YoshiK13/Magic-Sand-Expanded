@@ -32,6 +32,9 @@ using namespace ofxCSG;
 SandSurfaceRenderer::SandSurfaceRenderer(std::shared_ptr<KinectProjector> const& k, std::shared_ptr<ofAppBaseWindow> const& p)
 :settingsLoaded(false),
 surfaceDirty(true),
+displayGui(false),
+active(true),
+guiInteractive(true),
 editColorMap(false),
 gui(nullptr),
 gui2(nullptr),
@@ -45,7 +48,12 @@ selectedColor(0){
 SandSurfaceRenderer::~SandSurfaceRenderer(){
     ofRemoveListener(ofEvents().exit, this, &SandSurfaceRenderer::exit);
     if (saveModal) {
+        saveModal->hide();
         saveModal->removeListener();
+    }
+    if (alertModal) {
+        alertModal->hide();
+        alertModal->removeListener();
     }
     delete gui;
     delete gui2;
@@ -69,6 +77,9 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
     projResY = projWindow ? std::max(1, projWindow->getHeight()) : 600;
     if (ofIsGLProgrammableRenderer()) {
         contourLineFramebufferObject.allocate(projResX+1, projResY+1, GL_R16F);
+    }
+    if (!contourLineFramebufferObject.isAllocated()) {
+        contourLineFramebufferObject.allocate(projResX+1, projResY+1, GL_RGBA16F);
     }
     if (!contourLineFramebufferObject.isAllocated()) {
         contourLineFramebufferObject.allocate(projResX+1, projResY+1, GL_RGBA);
@@ -103,18 +114,25 @@ void SandSurfaceRenderer::setup(bool sdisplayGui){
     
     if (!heighMapFileLoaded && !colorMapFilesList.empty())
     {
-        heighMapFileLoaded = heightMap.loadFile(colorMapPath+colorMapFilesList[0]);
-        if (heighMapFileLoaded) {
-            colorMapFile = colorMapFilesList[0];
-            saveSettings();
-            settingsLoaded = true;
+        for (const auto& candidateFile : colorMapFilesList) {
+            if (heightMap.loadFile(colorMapPath + candidateFile)) {
+                heighMapFileLoaded = true;
+                colorMapFile = candidateFile;
+                saveSettings();
+                settingsLoaded = true;
+                break;
+            }
         }
     }
     
     if (!heighMapFileLoaded)
     {
-        heightMap.createFile(colorMapPath+"HeightColorMap.xml");
-        colorMapFile = "HeightColorMap.xml";
+        std::string fallbackFile = "HeightColorMap.xml";
+        if (ofFile::doesFileExist(colorMapPath + fallbackFile)) {
+            fallbackFile = "DefaultHeightColorMap.xml";
+        }
+        heightMap.createFile(colorMapPath + fallbackFile);
+        colorMapFile = fallbackFile;
         if (std::find(colorMapFilesList.begin(), colorMapFilesList.end(), colorMapFile) == colorMapFilesList.end()) {
             colorMapFilesList.push_back(colorMapFile);
             std::sort(colorMapFilesList.begin(), colorMapFilesList.end());
@@ -291,8 +309,8 @@ void SandSurfaceRenderer::update(){
         surfaceDirty = true;
     }
     
-    // Draw sandbox only when depth frame or rendering parameters changed
-    if (surfaceDirty) {
+    // Draw sandbox only when active and depth frame or rendering parameters changed
+    if (active && surfaceDirty) {
         if (drawContourLines)
             prepareContourLinesFbo();
         drawSandbox();
@@ -300,7 +318,7 @@ void SandSurfaceRenderer::update(){
     }
     
     // GUI
-	if (displayGui && !ofxModal::visible()) {
+	if (displayGui && guiInteractive && !ofxModal::visible()) {
 		auto* cmDropdown = gui2 ? gui2->getDropdown("Load Color Map") : nullptr;
 		const bool dropdownExpanded = (cmDropdown && cmDropdown->getIsExpanded());
 		if (gui2) {
@@ -320,17 +338,19 @@ void SandSurfaceRenderer::update(){
 
 void SandSurfaceRenderer::drawMainWindow(float x, float y, float width, float height){
     ofSetColor(255, 255, 255);
-    if (kinectProjector && kinectProjector->getIsInverted())
-    {
-        ofPushMatrix();
-        ofTranslate(x + width / 2.0f, y + height / 2.0f);
-        ofRotateDeg(180.0f);
-        fboProjWindow.draw(-width / 2.0f, -height / 2.0f, width, height);
-        ofPopMatrix();
-    }
-    else
-    {
-        fboProjWindow.draw(x, y, width, height);
+    if (fboProjWindow.isAllocated()) {
+        if (kinectProjector && kinectProjector->getIsInverted())
+        {
+            ofPushMatrix();
+            ofTranslate(x + width / 2.0f, y + height / 2.0f);
+            ofRotateDeg(180.0f);
+            fboProjWindow.draw(-width / 2.0f, -height / 2.0f, width, height);
+            ofPopMatrix();
+        }
+        else
+        {
+            fboProjWindow.draw(x, y, width, height);
+        }
     }
     
     if (displayGui) {
@@ -352,6 +372,9 @@ void SandSurfaceRenderer::drawProjectorWindow(){
 }
 
 void SandSurfaceRenderer::drawSandbox() {
+    if (!heightMapShader.isLoaded() || !fboProjWindow.isAllocated()) {
+        return;
+    }
     fboProjWindow.begin();
     ofClear(0, 0, 0, 255);
     kinectProjector->bind();
@@ -374,6 +397,9 @@ void SandSurfaceRenderer::drawSandbox() {
 
 void SandSurfaceRenderer::prepareContourLinesFbo()
 {
+    if (!elevationShader.isLoaded() || !contourLineFramebufferObject.isAllocated()) {
+        return;
+    }
     contourLineFramebufferObject.begin();
     ofClear(255,255,255, 0);
     kinectProjector->bind();
@@ -395,6 +421,8 @@ void SandSurfaceRenderer::setupGui(){
     auto theme = make_shared<ofxModalThemeProjKinect>();
     saveModal = make_shared<SaveModal>(theme);
     saveModal->addListener(this, &SandSurfaceRenderer::onSaveModalEvent);
+    alertModal = make_shared<ofxModalAlert>();
+    alertModal->setTheme(theme);
     
     // instantiate the gui //
     gui2 = new ofxDatGui( ofxDatGuiAnchor::TOP_LEFT );
@@ -482,20 +510,20 @@ void SandSurfaceRenderer::onButtonEvent(ofxDatGuiButtonEvent e){
             updateRangesAndBasePlane();
         }
     } else if (e.target->is("Insert new color after current color")){
-        int i = heightMap.size();
-        int j = heightMap.size()-1-selectedColor;
-        if (j < 0 || j >= heightMap.size()) {
+        const int prevCount = heightMap.size();
+        const int j = prevCount - 1 - selectedColor;
+        if (j < 0 || j >= prevCount) {
             return;
         }
-        float newheight = (j > 0) ? (heightMap[j-1].height+heightMap[j].height)/2 : heightMap[j].height-1;
-        colorList->add("color");
-        updateColorListColor(i, j);
-        colorList->get(i)->setLabel("Height: "+ofToString(newheight));
-        colorList->move(i,selectedColor+1);
-        heightMap.addKey(heightMap[j].color, newheight);
+        const float newheight = (j > 0) ? (heightMap[j - 1].height + heightMap[j].height) * 0.5f : heightMap[j].height - 1.0f;
+        const ofColor newColor = heightMap[j].color;
+        const int targetSelection = selectedColor + 1;
+        heightMap.addKey(newColor, newheight);
         updateColorMapRanges();
         updateRangesAndBasePlane();
-        selectColorListItem(selectedColor + 1, true);
+        populateColorList();
+        const int clampedSel = std::clamp(targetSelection, 0, std::max(0, heightMap.size() - 1));
+        selectColorListItem(clampedSel, true);
     } else if (e.target->is("Remove color")){
         if (heightMap.size() > 2){
             int j = heightMap.size()-1-selectedColor;
@@ -635,12 +663,20 @@ void SandSurfaceRenderer::onSaveModalEvent(ofxModalEvent e){
         const std::size_t first = filen.find_first_not_of(" \t\r\n");
         if (first == std::string::npos) {
             ofLogWarning("SandSurfaceRenderer") << "onSaveModalEvent(): empty colormap filename ignored";
+            if (alertModal) {
+                alertModal->setTitle("Save Color Map");
+                alertModal->alert("Please enter a non-empty filename for the color map.");
+            }
             return;
         }
         const std::size_t last = filen.find_last_not_of(" \t\r\n");
         filen = ofFilePath::getFileName(filen.substr(first, last - first + 1));
         if (filen.empty() || filen[0] == '.') {
             ofLogWarning("SandSurfaceRenderer") << "onSaveModalEvent(): invalid colormap filename ignored";
+            if (alertModal) {
+                alertModal->setTitle("Save Color Map");
+                alertModal->alert("Invalid colormap filename. Avoid leading dots or empty names.");
+            }
             return;
         }
         if (filen.size() < 4 || ofToLower(filen.substr(filen.size() - 4)) != ".xml") {
@@ -661,6 +697,10 @@ void SandSurfaceRenderer::onSaveModalEvent(ofxModalEvent e){
             ofLogVerbose("SandSurfaceRenderer") << "save confirm button pressed, filename: " << filen;
         } else {
             ofLogError("SandSurfaceRenderer") << "Failed to save colormap file: " << colorMapPath + filen;
+            if (alertModal) {
+                alertModal->setTitle("Save Color Map Failed");
+                alertModal->alert("Could not save color map file '" + filen + "'. Check disk permissions.");
+            }
         }
     }
 }
@@ -705,7 +745,7 @@ bool SandSurfaceRenderer::saveSettings(){
     root.appendChild("colorMapFile").set(colorMapFile);
     root.appendChild("drawContourLines").set(drawContourLines);
     root.appendChild("contourLineDistance").set(formatFloat(contourLineDistance));
-    bool ok = xml.save(settingsFile);
+    bool ok = saveXmlAtomic(xml, settingsFile, true);
     if (!ok) {
         ofLogError("SandSurfaceRenderer") << "Failed to save settings to " << ofToDataPath(settingsFile, true);
     }

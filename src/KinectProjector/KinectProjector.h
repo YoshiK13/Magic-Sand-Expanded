@@ -103,6 +103,7 @@ public:
 	void mousePressed(int x, int y, int button);
 	void mouseReleased(int x, int y, int button);
 	void mouseDragged(int x, int y, int button);
+	bool isMouseOverGui(int x, int y) const;
 
     // Functions for shaders
     void bind(){
@@ -255,11 +256,13 @@ private:
 	void updateProjKinectManualCalibration();
     bool addPointPair();
     void updateMaxOffset();
-    void updateBasePlane();
+    bool updateBasePlane();
     void askToFlattenSand();
     void showAlertModal(const std::string& title, const std::string& message);
     void restoreGrabberMaxOffset();
     void abortCalibration(const std::string& reason);
+    void snapshotCalibrationState();
+    void restoreCalibrationState();
 
     void drawChessboard(int x, int y, int chessboardSize);
     void drawArrow(ofVec2f projectedPoint, ofVec2f v1);
@@ -284,7 +287,15 @@ private:
 //    bool ROIUpdated;
     bool projKinectCalibrationUpdated;
 	bool basePlaneComputed;
+	bool loadedBasePlaneComputed;
     bool basePlaneUpdated;
+
+    bool hasCalibSnapshot = false;
+    bool savedBasePlaneComputed = false;
+    ofVec3f savedBasePlaneNormalBack;
+    ofVec3f savedBasePlaneOffsetBack;
+    ofVec4f savedBasePlaneEq;
+    float savedMaxOffsetBack = 0.0f;
     bool imageStabilized;
     bool waitingForFlattenSand;
     bool waitingForHighPlaneConfirm;

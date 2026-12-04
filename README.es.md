@@ -74,8 +74,8 @@ Funciona en una computadora conectada a un proyector convencional y un sensor Ki
 
 #### Compilación desde Código Fuente:
 1. Instala **openFrameworks 0.12.1** para Visual Studio y clona los commits fijados de los addons requeridos en `OF_ROOT/addons/`: `ofxCv` (`209a3986`), `ofxParagraph` (`41dbfd2e`), `ofxDatGui` (`0c2230af`) y `ofxModal` (`71bfaa28`).
-2. Ejecuta el script de parches PowerShell (`patches/patch_addons_of012.ps1`) para aplicar las correcciones de C++20, OpenCV 4 y Kinect K4W en `OF_ROOT/addons/`.
-3. Ejecuta **Project Generator -> Update de openFrameworks 0.12.1** sobre esta carpeta (necesario para enlazar los binarios de OpenCV 4 como `opencv_world4*.lib`), y luego abre [Magic-Sand.sln](Magic-Sand.sln) con **Visual Studio 2022** (plataforma **x64**, toolset `v143`, **C++20**; `Win32` no está soportado en openFrameworks 0.12.1).
+2. Ejecuta el script de parches PowerShell (`patches/patch_addons_of012.ps1`) para aplicar las correcciones de C++17/C++20, OpenCV 4 y Kinect K4W en `OF_ROOT/addons/`.
+3. Ejecuta **Project Generator -> Update de openFrameworks 0.12.1** sobre esta carpeta (necesario para enlazar los binarios de OpenCV 4 como `opencv_world4*.lib`), y luego abre [Magic-Sand.sln](Magic-Sand.sln) con **Visual Studio 2022** (plataforma **x64**, toolset `v143`, **C++17**; `Win32` no está soportado en openFrameworks 0.12.1).
 
 *Nota sobre Persistencia de Datos:* Si Magic Sand se instala en una ruta de solo lectura (como `Archivos de Programa` / `Program Files`), los archivos de calibración y ajustes mutables se redirigen automáticamente a `%APPDATA%\Magic-Sand\data\`.
 
@@ -91,7 +91,7 @@ Funciona en una computadora conectada a un proyector convencional y un sensor Ki
 *Nota sobre Persistencia de Datos:* Si el directorio `data/` dentro del paquete `.app` es de solo lectura (por ejemplo en `/Applications` o bajo App Translocation), los ajustes y calibraciones mutables se almacenan automáticamente en `~/Library/Application Support/Magic-Sand/data/`.
 
 #### Compilación desde Código Fuente:
-- Clona los addons fijados (`ofxCv` `209a3986`, `ofxParagraph` `41dbfd2e`, `ofxDatGui` `0c2230af`, `ofxModal` `71bfaa28`), ejecuta `patches/patch_addons_of012.sh <OF_ROOT>/addons` y ejecuta **Project Generator -> Update de openFrameworks 0.12.1** sobre [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) (para enlazar los binarios de OpenCV 4 y `libusb-1.0` junto con los metadatos actualizados de macOS `10.15+` y **C++20**).
+- Clona los addons fijados (`ofxCv` `209a3986`, `ofxParagraph` `41dbfd2e`, `ofxDatGui` `0c2230af`, `ofxModal` `71bfaa28`), ejecuta `patches/patch_addons_of012.sh <OF_ROOT>/addons` y ejecuta **Project Generator -> Update de openFrameworks 0.12.1** sobre [Magic-Sand.xcodeproj](Magic-Sand.xcodeproj) (para enlazar los binarios de OpenCV 4 y `libusb-1.0` junto con los metadatos actualizados de macOS `10.15+` y **C++17**).
 - Autoriza los permisos de cámara cuando se soliciten en **Ajustes del Sistema > Privacidad y Seguridad > Cámara** (`NSCameraUsageDescription` incluido en `openFrameworks-Info.plist`).
 
 ---
@@ -115,7 +115,6 @@ chmod +x Magic-Sand-x86_64.AppImage
 Opciones del lanzador:
 - `--gpu=auto|nvidia|mesa|software`: Selecciona el proveedor OpenGL/GLX o rasterizador por software.
 - `--gl2`: Fuerza el renderizado de compatibilidad OpenGL 2.1 en lugar de GL 3.2 Core.
-- `--wayland`: Permite usar Wayland nativo en lugar de XWayland/X11 (por defecto X11/XWayland para posicionamiento fiable multimonitor).
 - `--setup` / `--setup-kinect`: Instala/actualiza reglas `udev` de Kinect, blacklist del kernel y búfer USB de 128 MB.
 - `--uninstall` / `--uninstall-kinect`: Elimina las reglas `udev` de Kinect y la configuración del búfer USB.
 - `--diagnostics`: Muestra información de GPU, sesión gráfica, estado USB/Kinect del kernel (`usbfs_memory_mb`, `gspca_kinect`, `power/control`, `lsusb`) y enlaces `ldd`, y luego sale.
@@ -351,9 +350,10 @@ void ofApp::update() {
 }
 
 void ofApp::drawProjWindow(ofEventArgs &args) {
-    if (kinectProjector->GetApplicationState() != KinectProjector::APPLICATION_STATE_CALIBRATING) {
+    if (kinectProjector->GetApplicationState() == KinectProjector::APPLICATION_STATE_RUNNING) {
         sandSurfaceRenderer->drawProjectorWindow();
-        fboVehicles.draw(0, 0);
+        mapGameController.drawProjectorWindow();
+        boidGameController.drawProjectorWindow();
     }
     kinectProjector->drawProjectorWindow();
 }
@@ -432,9 +432,9 @@ Este proyecto se distribuye bajo la licencia **GNU General Public License v2.0 (
 
 ### [2.0.0] - Modernización a openFrameworks 0.12.1, Multi-GPU y Correcciones QA
 - Actualización completa de openFrameworks 0.9.3 a **openFrameworks 0.12.1** (C++17/C++20, GLFW 3.3, OpenGL 3.2 Core GLSL 150 con respaldo `--gl2`, `ofXml` pugixml y OpenCV 4).
-- Pipeline AppImage actualizado a Ubuntu 22.04 con SHAs de addons fijados, purga de `libgomp`/GL/X11/libstdc++/libusb del anfitrión, opciones GLVND multi-GPU (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--wayland`, `--setup-kinect`, `--uninstall-kinect`, `--diagnostics`) y actualización automática de shaders/temas/fuentes entre versiones.
+- Pipeline AppImage actualizado a Ubuntu 22.04 con SHAs de addons fijados, purga de `libgomp`/GL/X11/libstdc++/libusb/GLib del anfitrión, opciones GLVND multi-GPU (`--gpu=auto|nvidia|mesa|software`, `--gl2`, `--setup-kinect`, `--uninstall-kinect`, `--diagnostics`) y actualización automática de shaders/temas/fuentes entre versiones.
 - Robustecimiento gráfico NVIDIA y estabilidad USB/Kinect: sincronización OpenGL `GLsync` entre actualización de FBO y proyector, `__GL_THREADED_OPTIMIZATIONS=0` por defecto, eliminado use-after-move, condiciones de carrera al publicar `storedframes` y giro continuo de CPU al 100% en `KinectGrabber`, corregido desbordamiento en `applySpaceFilter()` e inpainting, reconexión limpia `reinitKinect()` y watchdog progresivo fuera del hilo UI, reglas `udev` con `PULSE_IGNORE`/`ID_MM_DEVICE_IGNORE` para audio K4W, desactivación de autosuspensión USB en hubs padres, `libusb_set_auto_detach_kernel_driver` en todas las interfaces y búfer kernel `usbfs_memory_mb` de **128 MB**.
-- Rendimiento, precisión y distribución: malla renderizada con `ofVboMesh`, FBO de curvas de nivel `GL_R16F` en GL 3.2 Core, cintas de quads y rectángulos rellenos en reemplazo de líneas gruesas, optimización de emparejamiento de islas (búsqueda gruesa-fina 5°/1°) y Boids, omisión de FBOs vacíos en reposo, corrección de listeners y animación de cierre en modales, respaldo de ventana única, reinicio y seguridad en calibración, límites en `CheckAndNormalizeKinectROI`, validación XML en `loadSettings`, condiciones de carrera/puntuación/canales de hilo y corrección de OOB/fugas/divisiones por cero en controladores y shaders; respaldo automático de ruta de datos editable en Linux/Windows/macOS y actualización de metadatos VS2022 (`x64`, `v143`, **C++20**) y Xcode (`10.15+`, **C++20**; ejecutar Project Generator -> Update de OF 0.12.1 para enlazar OpenCV 4).
+- Rendimiento, precisión y distribución: malla renderizada con `ofVboMesh`, FBO de curvas de nivel `GL_R16F` en GL 3.2 Core, cintas de quads y rectángulos rellenos en reemplazo de líneas gruesas, optimización de emparejamiento de islas (búsqueda gruesa-fina 5°/1°) y Boids, omisión de FBOs vacíos en reposo, corrección de listeners y animación de cierre en modales, respaldo de ventana única, reinicio y seguridad en calibración, límites en `CheckAndNormalizeKinectROI`, validación XML en `loadSettings`, condiciones de carrera/puntuación/canales de hilo y corrección de OOB/fugas/divisiones por cero en controladores y shaders; respaldo automático de ruta de datos editable en Linux/Windows/macOS y actualización de metadatos VS2022 (`x64`, `v143`, **C++17**) y Xcode (`10.15+`, **C++17**; ejecutar Project Generator -> Update de OF 0.12.1 para enlazar OpenCV 4).
 
 ### Mejoras Modernas de Linux y Portabilidad
 - Generación de AppImage x86_64 portable.

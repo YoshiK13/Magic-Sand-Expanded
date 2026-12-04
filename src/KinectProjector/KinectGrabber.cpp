@@ -541,28 +541,35 @@ void KinectGrabber::updateGradientField()
 
     for(int y=0;y<gradFieldrows;++y) {
         for(int x=0;x<gradFieldcols;++x) {
+            const int step = std::max(1, gradFieldresolution - 1);
+            const float denom = static_cast<float>(gradFieldresolution);
             if (isInsideROI(x*gradFieldresolution, y*gradFieldresolution) && isInsideROI((x+1)*gradFieldresolution, (y+1)*gradFieldresolution)
-                && (x*gradFieldresolution + gradFieldresolution - 1) < static_cast<int>(width)
-                && (y*gradFieldresolution + gradFieldresolution - 1) < static_cast<int>(height)){
+                && (x*gradFieldresolution + step) < static_cast<int>(width)
+                && (y*gradFieldresolution + step) < static_cast<int>(height)){
                 gx = 0;
                 gvx = 0;
                 gy = 0;
                 gvy = 0;
-                for (int i=0; i<gradFieldresolution; i++) {
+                const int limit = (gradFieldresolution > 1) ? gradFieldresolution : 1;
+                for (int i=0; i<limit; i++) {
                     ind = y*gradFieldresolution*width+i*width+x*gradFieldresolution;
-                    if (filteredFramePtr[ind]!= 0 && filteredFramePtr[ind+gradFieldresolution-1]!=0){
+                    const float vx0 = filteredFramePtr[ind];
+                    const float vx1 = filteredFramePtr[ind+step];
+                    if (vx0 > 0.0f && vx0 < initialValue - 1.0f && vx1 > 0.0f && vx1 < initialValue - 1.0f){
                         gvx+=1;
-                        gx+=filteredFramePtr[ind]-filteredFramePtr[ind+gradFieldresolution-1];
+                        gx+=vx0-vx1;
                     }
                     ind = y*gradFieldresolution*width+i+x*gradFieldresolution;
-                    if (filteredFramePtr[ind]!= 0 && filteredFramePtr[ind+(gradFieldresolution-1)*width]!=0){
+                    const float vy0 = filteredFramePtr[ind];
+                    const float vy1 = filteredFramePtr[ind+step*width];
+                    if (vy0 > 0.0f && vy0 < initialValue - 1.0f && vy1 > 0.0f && vy1 < initialValue - 1.0f){
                         gvy+=1;
-                        gy+=filteredFramePtr[ind]-filteredFramePtr[ind+(gradFieldresolution-1)*width];
+                        gy+=vy0-vy1;
                     }
                 }
                 if (gvx != 0 && gvy != 0)
                 {
-                    gradField[y*gradFieldcols+x]=ofVec2f(gx/gradFieldresolution/gvx, gy/gradFieldresolution/gvy);
+                    gradField[y*gradFieldcols+x]=ofVec2f(gx/denom/gvx, gy/denom/gvy);
                     if (gradField[y*gradFieldcols+x].length() > maxgradfield){
                         gradField[y*gradFieldcols+x].scale(maxgradfield);
                         lgth+=1;
@@ -690,15 +697,16 @@ void KinectGrabber::setKinectROI(ofRectangle ROI){
 	}
 	else
 	{ // we extend a bit beyond the border - to get data here as well due to shader issues
+		ROI.standardize();
 		minX = static_cast<int>(ROI.getMinX()) - 2;
 		maxX = static_cast<int>(ROI.getMaxX()) + 2;
 		minY = static_cast<int>(ROI.getMinY()) - 2;
 		maxY = static_cast<int>(ROI.getMaxY()) + 2;
 		
-		minX = std::max<int>(0, minX);
-		maxX = std::min<int>(maxX, static_cast<int>(width));
-		minY = std::max<int>(0, minY);
-		maxY = std::min<int>(maxY, static_cast<int>(height));
+		minX = std::clamp(minX, 0, static_cast<int>(width));
+		maxX = std::clamp(maxX, minX, static_cast<int>(width));
+		minY = std::clamp(minY, 0, static_cast<int>(height));
+		maxY = std::clamp(maxY, minY, static_cast<int>(height));
 	}
     resetBuffers();
 }

@@ -71,11 +71,9 @@ void CBoidGameController::setup(std::shared_ptr<KinectProjector> const& k)
 
 	ofTrueTypeFont::setGlobalDpi(72);
 	if (!scoreFont.load("verdana.ttf", 64))
-		std::cout << "Could not read font verdana.ttf" << std::endl;
+		ofLogWarning("CBoidGameController") << "Could not read font verdana.ttf (64)";
 	if (!scoreFontSmall.load("verdana.ttf", 32))
-		std::cout << "Could not read font verdana.ttf" << std::endl;
-	if (!nameFont.load("verdana.ttf", 128))
-		std::cout << "Could not read font verdana.ttf" << std::endl;
+		ofLogWarning("CBoidGameController") << "Could not read font verdana.ttf (32)";
 
 	// Vehicles
 	showMotherFish = false;
@@ -121,7 +119,7 @@ void CBoidGameController::updateBOIDS()
 		}
 		if (fboVehicles.isAllocated()) {
 			fboVehicles.begin();
-			ofClear(255, 255, 255, 0);
+			ofClear(0, 0, 0, 0);
 			drawVehicles();
 			fboVehicles.end();
 			vehiclesFboHasContent = true;
@@ -142,8 +140,10 @@ void CBoidGameController::update()
 
 		if (fboHUD.isAllocated()) {
 			fboHUD.begin();
-			ofClear(255, 255, 255, 0);
-			ComputeScores();
+			ofClear(0, 0, 0, 0);
+			if (kinectProjector && kinectProjector->isImageStabilized()) {
+				ComputeScores();
+			}
 			DrawScoresOnFBO();
 			PlayAndShowCountDown(resultTime);
 			fboHUD.end();
@@ -166,7 +166,7 @@ void CBoidGameController::update()
 		else if (vehiclesFboHasContent && fboVehicles.isAllocated())
 		{
 			fboVehicles.begin();
-			ofClear(255, 255, 255, 0);
+			ofClear(0, 0, 0, 0);
 			fboVehicles.end();
 			vehiclesFboHasContent = false;
 		}
@@ -193,26 +193,31 @@ void CBoidGameController::ComputeScores()
 {
 	Player1Score = 0;
 	Player2Score = 0;
+	if (!kinectProjector || !kinectProjector->isImageStabilized()) {
+		return;
+	}
 
 	const double dtScale = std::clamp(static_cast<double>(ofGetLastFrameTime()), 0.0, 0.1) * 60.0;
-	double xmid = kinectROI.x + kinectROI.width / 2.0;
-	double ymid = kinectROI.y + kinectROI.height / 2.0;
-	double projMidX = projROI.x + projROI.width / 2.0;
-	if (kinectProjector && kinectProjector->isCalibrated()) {
-		projMidX = kinectProjector->kinectCoordToProjCoord(static_cast<float>(xmid), static_cast<float>(ymid)).x;
+	const double xmid = kinectROI.x + kinectROI.width / 2.0;
+	const double ymid = kinectROI.y + kinectROI.height / 2.0;
+	const bool calibrated = kinectProjector->isCalibrated();
+	const bool inverted = isInverted();
+	double projMidX = xmid;
+	if (calibrated) {
+		projMidX = kinectProjector->kinectCoordToProjCoord(
+			static_cast<float>(xmid),
+			static_cast<float>(ymid),
+			kinectProjector->getBasePlaneOffset().z).x;
 	}
 
 	double FishMassP1 = 0;
 	double FishMassP2 = 0;
 	for (size_t i = 0; i < fish.size(); i++)
 	{
-		ofPoint loc = fish[i].getLocation();
-		double size = fish[i].getSize();
-		double px = (kinectProjector && kinectProjector->isCalibrated())
-			? kinectProjector->kinectCoordToProjCoord(loc.x, loc.y).x
-			: loc.x;
-
-		if (px < projMidX)
+		const double size = fish[i].getSize();
+		const double px = calibrated ? fish[i].getProjectorCoord().x : fish[i].getLocation().x;
+		const bool isP1 = inverted ? (px > projMidX) : (px < projMidX);
+		if (isP1)
 		{
 			FishMassP1 += size;
 		}
@@ -229,12 +234,9 @@ void CBoidGameController::ComputeScores()
 
 	for (size_t i = 0; i < rabbits.size(); i++)
 	{
-		ofPoint loc = rabbits[i].getLocation();
-		double px = (kinectProjector && kinectProjector->isCalibrated())
-			? kinectProjector->kinectCoordToProjCoord(loc.x, loc.y).x
-			: loc.x;
-
-		if (px < projMidX)
+		const double px = calibrated ? rabbits[i].getProjectorCoord().x : rabbits[i].getLocation().x;
+		const bool isP1 = inverted ? (px > projMidX) : (px < projMidX);
+		if (isP1)
 		{
 			NrabP1 += 1;
 		}
@@ -250,21 +252,33 @@ void CBoidGameController::ComputeScores()
 	Player2Score = Player2Skins + Player2Food;
 }
 
+static void drawScaledFontString(const ofTrueTypeFont& font, const std::string& text, float centerX, float baselineY, float maxWidth)
+{
+	if (!font.isLoaded() || text.empty()) return;
+	const float w = font.stringWidth(text);
+	const float scale = (maxWidth > 1.0f && w > maxWidth) ? (maxWidth / w) : 1.0f;
+	ofPushMatrix();
+	ofTranslate(centerX, baselineY);
+	if (scale < 1.0f) {
+		ofScale(scale, scale);
+	}
+	font.drawString(text, -w * 0.5f, 0.0f);
+	ofPopMatrix();
+}
+
 void CBoidGameController::PlayAndShowCountDown(float resultTime)
 {
 	int DeltaTime = GameSequenceTimings[CurrentGameSequence];
 	int timeleft = std::max(0, DeltaTime - static_cast<int>(resultTime - LastTimeEvent));
 
 	std::string timeString = ofToString(timeleft);
-
-	double sW = scoreFont.stringWidth(timeString);
-
-	double sx = projROI.x + (projROI.width / 2 - sW / 2);
-	double sy = projROI.y + 70;
+	const ofRectangle hudROI = getOrientedROI(projROI);
+	const double sx = hudROI.x + hudROI.width * 0.5;
+	const double sy = hudROI.y + 70.0;
 
 	ofPushStyle();
 	ofSetColor(255, 255, 255);
-	scoreFont.drawString(timeString, sx, sy);
+	drawScaledFontString(scoreFont, timeString, static_cast<float>(sx), static_cast<float>(sy), hudROI.width * 0.4f);
 	ofPopStyle();
 }
 
@@ -272,41 +286,46 @@ void CBoidGameController::DrawScoresOnFBO()
 {
 	ofPushStyle();
 	ofSetColor(250, 250, 210);
+	const ofRectangle hudROI = getOrientedROI(projROI);
 
-	std::string P1ScoreStr = 
-		"Food: " + ofToString((int)Player1Food) + "\n" +
-		"Skins: " + ofToString((int)Player1Skins) + "\n" +
-		"Score: " + ofToString((int)(Player1Skins + Player1Food));
+	const int p1Food = static_cast<int>(Player1Food);
+	const int p1Skins = static_cast<int>(Player1Skins);
+	const int p2Food = static_cast<int>(Player2Food);
+	const int p2Skins = static_cast<int>(Player2Skins);
 
-	double sW = scoreFontSmall.stringWidth(P1ScoreStr);
+	std::string P1ScoreStr =
+		"Food: " + ofToString(p1Food) + "\n" +
+		"Skins: " + ofToString(p1Skins) + "\n" +
+		"Score: " + ofToString(p1Food + p1Skins);
 
-	double cp1 = getOrientedX(projROI.x + projROI.width / 4);
-	double sx = cp1 - sW / 2;
-	double sy = projROI.y + 70;
+	std::string P2ScoreStr =
+		"Food: " + ofToString(p2Food) + "\n" +
+		"Skins: " + ofToString(p2Skins) + "\n" +
+		"Score: " + ofToString(p2Food + p2Skins);
 
-	std::string P2ScoreStr = 
-		"Food: " + ofToString((int)Player2Food) + "\n" +
-		"Skins: " + ofToString((int)Player2Skins) + "\n" +
-		"Score: " + ofToString((int)(Player2Skins + Player2Food));
+	const float colMaxW = std::max(40.0f, hudROI.width * 0.42f);
+	const float cp1 = hudROI.x + hudROI.width * 0.25f;
+	const float cp2 = hudROI.x + hudROI.width * 0.75f;
+	const float sy = hudROI.y + 70.0f;
 
-	double sW2 = scoreFontSmall.stringWidth(P2ScoreStr);
+	drawScaledFontString(scoreFontSmall, P1ScoreStr, cp1, sy, colMaxW);
+	drawScaledFontString(scoreFontSmall, P2ScoreStr, cp2, sy, colMaxW);
 
-	double cp2 = getOrientedX(projROI.x + 3 * projROI.width / 4);
-	double sx2 = cp2 - sW2 / 2;
-	double sy2 = projROI.y + 70;
+	const double xmid = kinectROI.x + kinectROI.width * 0.5;
+	const double ymid = kinectROI.y + kinectROI.height * 0.5;
 
-	scoreFontSmall.drawString(P1ScoreStr, sx, sy);
-	scoreFontSmall.drawString(P2ScoreStr, sx2, sy2);
-
-	double xmid = kinectROI.x + kinectROI.width / 2;
-	double ymid = kinectROI.y + kinectROI.height / 2;
-
-	ofVec2f projMid = kinectProjector ? kinectProjector->kinectCoordToProjCoord(xmid, ymid) : ofVec2f(projROI.x + projROI.width / 2, projROI.y + projROI.height / 2);
-	float orientedMidX = getOrientedX(projMid.x);
+	double projMidX = projROI.x + projROI.width * 0.5;
+	if (kinectProjector && kinectProjector->isCalibrated()) {
+		projMidX = kinectProjector->kinectCoordToProjCoord(
+			static_cast<float>(xmid),
+			static_cast<float>(ymid),
+			kinectProjector->getBasePlaneOffset().z).x;
+	}
+	float orientedMidX = getOrientedX(static_cast<float>(projMidX));
 
 	ofFill();
 	ofSetColor(0, 255, 255);
-	ofDrawRectangle(orientedMidX - 1.5f, projROI.getMinY(), 3.0f, projROI.getHeight());
+	ofDrawRectangle(orientedMidX - 1.5f, hudROI.getMinY(), 3.0f, hudROI.getHeight());
 	ofPopStyle();
 }
 
@@ -317,31 +336,20 @@ void CBoidGameController::DrawFinalScoresOnFBO()
 
 	ofPushStyle();
 	ofSetColor(255, 255, 255);
-	Player1Score = Player1Skins + Player1Food;
-	Player2Score = Player2Skins + Player2Food;
-
-	const int p1Int = static_cast<int>(Player1Score);
-	const int p2Int = static_cast<int>(Player2Score);
+	const ofRectangle hudROI = getOrientedROI(projROI);
+	const int p1Int = static_cast<int>(Player1Food) + static_cast<int>(Player1Skins);
+	const int p2Int = static_cast<int>(Player2Food) + static_cast<int>(Player2Skins);
+	const float bannerY = hudROI.y + hudROI.height * 0.65f;
 	if (p1Int == p2Int)
 	{
-		std::string tieStr = "Draw!";
-		double sW = scoreFont.stringWidth(tieStr);
-		double sH = scoreFont.stringHeight(tieStr);
-		double sx = projROI.x + (projROI.width / 2.0 - sW / 2.0);
-		double sy = projROI.y + (projROI.height / 2.0 - sH / 2.0);
-		scoreFont.drawString(tieStr, sx, sy);
+		drawScaledFontString(scoreFont, "Draw!", hudROI.x + hudROI.width * 0.5f, bannerY, hudROI.width * 0.8f);
 	}
 	else
 	{
-		std::string scorestr = "You won!";
-		double sW = scoreFont.stringWidth(scorestr);
-		double sH = scoreFont.stringHeight(scorestr);
-		double sy = projROI.y + (projROI.height / 2.0 - sH / 2.0);
-		double cp = (p1Int > p2Int)
-			? getOrientedX(projROI.x + projROI.width / 4)
-			: getOrientedX(projROI.x + 3 * projROI.width / 4);
-		double sx = cp - sW / 2.0;
-		scoreFont.drawString(scorestr, sx, sy);
+		const float cp = (p1Int > p2Int)
+			? (hudROI.x + hudROI.width * 0.25f)
+			: (hudROI.x + hudROI.width * 0.75f);
+		drawScaledFontString(scoreFont, "You won!", cp, bannerY, hudROI.width * 0.45f);
 	}
 	ofPopStyle();
 }
@@ -349,7 +357,7 @@ void CBoidGameController::DrawFinalScoresOnFBO()
 void CBoidGameController::drawMainWindow(float x, float y, float width, float height) 
 {
 	BaseGameController::drawMainWindow(x, y, width, height);
-	if (gui) {
+	if (gui && guiInteractive) {
 		gui->draw();
 	}
 }
@@ -373,6 +381,7 @@ void CBoidGameController::drawPreviewHUD(float x, float y, float width, float he
 	{
 		if (fboHUD.isAllocated()) {
 			ofPushStyle();
+			ofEnableAlphaBlending();
 			ofSetColor(255, 255, 255);
 			fboHUD.draw(x, y, width, height);
 			ofPopStyle();
@@ -384,6 +393,7 @@ void CBoidGameController::drawScene()
 {
 	if (vehiclesFboHasContent && fboVehicles.isAllocated()) {
 		ofPushStyle();
+		ofEnableAlphaBlending();
 		ofSetColor(255, 255, 255);
 		fboVehicles.getTexture().draw(0, 0);
 		ofPopStyle();
@@ -399,6 +409,7 @@ void CBoidGameController::drawHUD()
 	{
 		if (fboHUD.isAllocated()) {
 			ofPushStyle();
+			ofEnableAlphaBlending();
 			ofSetColor(255, 255, 255);
 			fboHUD.getTexture().draw(0, 0);
 			ofPopStyle();
@@ -413,8 +424,9 @@ bool  CBoidGameController::InitiateGameSequence()
 
 	if (sequence == GAME_STATE_SHOWSPLASHSCREEN)
 	{
+		clearAllAnimals();
 		CreateSplashScreen();
-		std::cout << "Created splash screen" << std::endl;
+		UpdateGUI();
 	}
 	else if (sequence == GAME_STATE_PLAYANDSHOWCOUNTDOWN)
 	{
@@ -475,7 +487,7 @@ bool  CBoidGameController::InitiateGameSequence()
 	{
 		if (fboHUD.isAllocated()) {
 			fboHUD.begin();
-			ofClear(255, 255, 255, 0);
+			ofClear(0, 0, 0, 0);
 			DrawFinalScoresOnFBO();
 			fboHUD.end();
 		}
@@ -485,7 +497,7 @@ bool  CBoidGameController::InitiateGameSequence()
 		clearAllAnimals();
 		if (fboHUD.isAllocated()) {
 			fboHUD.begin();
-			ofClear(255, 255, 255, 0);
+			ofClear(0, 0, 0, 0);
 			fboHUD.end();
 		}
 		UpdateGUI();
@@ -498,35 +510,39 @@ bool  CBoidGameController::InitiateGameSequence()
 
 bool CBoidGameController::CreateSplashScreen()
 {
+	if (!fboHUD.isAllocated())
+		return false;
+
+	fboHUD.begin();
+	ofPushStyle();
+	ofClear(0, 0, 0, 0);
+
 	double sW = splashScreen.getWidth();
 	double sH = splashScreen.getHeight();
 	if (sW == 0 || sH == 0)
 	{
+		ofPopStyle();
+		fboHUD.end();
 		ofLogVerbose("CreateSplashScreen") << "splash screen invalid";
 		return false;
 	}
-	if (!fboHUD.isAllocated())
-		return false;
 
-	double scale = projROI.getHeight() / sH;
+	const ofRectangle hudROI = getOrientedROI(projROI);
+	double scale = hudROI.getHeight() / sH;
 	double sWn = scale * sW;
-	double sHn = projROI.getHeight();
+	double sHn = hudROI.getHeight();
 
-	if (sWn > projROI.getWidth())
+	if (sWn > hudROI.getWidth())
 	{
-		scale = projROI.getWidth() / sW;
+		scale = hudROI.getWidth() / sW;
 		sHn = scale * sH;
-		sWn = projROI.getWidth();
+		sWn = hudROI.getWidth();
 	}
 
-	double xs = projROI.x + (projROI.width / 2 - sWn / 2);
-	double ys = projROI.y + (projROI.height / 2 - sHn / 2);
+	double xs = hudROI.x + (hudROI.width / 2 - sWn / 2);
+	double ys = hudROI.y + (hudROI.height / 2 - sHn / 2);
 
-	fboHUD.begin();
-	ofPushStyle();
-	ofClear(255, 255, 255, 255);
 	ofSetColor(255, 255, 255);
-
 	splashScreen.draw(xs, ys, sWn, sHn);
 	ofPopStyle();
 	fboHUD.end();
@@ -543,7 +559,7 @@ bool CBoidGameController::StartGame(int difficulty)
 		clearAllAnimals();
 		if (fboHUD.isAllocated()) {
 			fboHUD.begin();
-			ofClear(255, 255, 255, 0);
+			ofClear(0, 0, 0, 0);
 			fboHUD.end();
 		}
 		UpdateGUI();
@@ -560,11 +576,27 @@ bool CBoidGameController::StartGame(int difficulty)
 
 bool CBoidGameController::StartSeekMotherGame()
 {
+	if (seekMotherModeActive)
+	{
+		clearAllAnimals();
+		if (fboHUD.isAllocated()) {
+			fboHUD.begin();
+			ofClear(0, 0, 0, 0);
+			fboHUD.end();
+		}
+		UpdateGUI();
+		return false;
+	}
 	if (GameSequence[CurrentGameSequence] != GAME_STATE_IDLE)
 	{
 		CurrentGameSequence = static_cast<int>(GameSequence.size()) - 1;
 	}
 	clearAllAnimals();
+	if (fboHUD.isAllocated()) {
+		fboHUD.begin();
+		ofClear(0, 0, 0, 0);
+		fboHUD.end();
+	}
 	projROI = kinectProjector ? kinectProjector->getProjectorActiveROI() : ofRectangle(0, 0, projRes.x, projRes.y);
 	addMotherFish();
 	addMotherRabbit();
@@ -577,7 +609,7 @@ bool CBoidGameController::StartSeekMotherGame()
 
 	seekMotherModeActive = hasAnyVehicles();
 	UpdateGUI();
-	return true;
+	return seekMotherModeActive;
 }
 
 void CBoidGameController::setProjectorRes(ofVec2f& PR)
@@ -588,12 +620,12 @@ void CBoidGameController::setProjectorRes(ofVec2f& PR)
 
 	fboVehicles.allocate(static_cast<int>(projRes.x), static_cast<int>(projRes.y), GL_RGBA);
 	fboVehicles.begin();
-	ofClear(255, 255, 255, 0);
+	ofClear(0, 0, 0, 0);
 	fboVehicles.end();
 
 	fboHUD.allocate(static_cast<int>(projRes.x), static_cast<int>(projRes.y), GL_RGBA);
 	fboHUD.begin();
-	ofClear(255, 255, 255, 0);
+	ofClear(0, 0, 0, 0);
 	fboHUD.end();
 }
 
@@ -605,6 +637,7 @@ void CBoidGameController::setKinectRes(ofVec2f& KR)
 void CBoidGameController::setKinectROI(ofRectangle &KROI)
 {
 	kinectROI = KROI;
+	projROI = kinectProjector ? kinectProjector->getProjectorActiveROI() : ofRectangle(0, 0, projRes.x, projRes.y);
 	for (auto& f : fish) {
 		f.setBorders(kinectROI);
 	}
@@ -619,10 +652,6 @@ void CBoidGameController::setKinectROI(ofRectangle &KROI)
 void CBoidGameController::setDebug(bool flag)
 {
 	debugOn = flag;
-	if (flag)
-	{
-		debugBaseDir = "boidGame/DebugFiles/";
-	}
 }
 
 void CBoidGameController::SetupGameSequence()
@@ -714,6 +743,7 @@ void CBoidGameController::addNewRabbit() {
 }
 
 bool CBoidGameController::addMotherFish() {
+	if (!kinectProjector) return false;
 	int minborderDist = 40;
 	ofRectangle internalBorders = kinectROI;
 	if (kinectROI.width > minborderDist && kinectROI.height > minborderDist)
@@ -736,6 +766,7 @@ bool CBoidGameController::addMotherFish() {
 }
 
 bool CBoidGameController::addMotherRabbit() {
+	if (!kinectProjector) return false;
 	int minborderDist = 40;
 	ofRectangle internalBorders = kinectROI;
 	if (kinectROI.width > minborderDist && kinectROI.height > minborderDist)
@@ -759,6 +790,7 @@ bool CBoidGameController::addMotherRabbit() {
 }
 
 bool CBoidGameController::setRandomVehicleLocation(ofRectangle area, bool liveInWater, ofVec2f & location) {
+	if (!kinectProjector) return false;
 	bool okwater = false;
 	int count = 0;
 	int maxCount = 100;
@@ -766,7 +798,11 @@ bool CBoidGameController::setRandomVehicleLocation(ofRectangle area, bool liveIn
 		count++;
 		float x = ofRandom(area.getLeft(), area.getRight());
 		float y = ofRandom(area.getTop(), area.getBottom());
-		bool insideWater = kinectProjector->elevationAtKinectCoord(x, y) < 0;
+		float elev = kinectProjector->elevationAtKinectCoord(x, y);
+		if (elev <= -900.0f) {
+			continue; // Skip invalid Kinect depth holes
+		}
+		bool insideWater = elev < 0.0f;
 		if ((insideWater && liveInWater) || (!insideWater && !liveInWater)) {
 			location = ofVec2f(x, y);
 			okwater = true;
@@ -808,7 +844,7 @@ void CBoidGameController::drawMotherFish()
 
 	ofPushStyle();
 	ofPushMatrix();
-	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherFish.x, motherFish.y));
+	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherFish.x, motherFish.y, motherFish.z));
 	if (isInverted())
 	{
 		ofRotateDeg(180.0f);
@@ -833,6 +869,11 @@ void CBoidGameController::drawMotherFish()
 	fish.curveTo(ofPoint(-fishLength - tailSize*cos(tailangle - 0.8), tailSize*sin(tailangle - 0.8)));
 	fish.close();
 	ofSetLineWidth(ofIsGLProgrammableRenderer() ? 1.0f : 2.0f);
+	ofBeginShape();
+	for (const auto& pt : fish.getVertices()) {
+		ofVertex(pt.x, pt.y);
+	}
+	ofEndShape(true);
 	fish.draw();
 	ofSetColor(255);
 	ofDrawCircle(0, 0, 5);
@@ -846,7 +887,7 @@ void CBoidGameController::drawMotherRabbit()
 	float sc = 2; // MotherRabbit scale
 	ofPushStyle();
 	ofPushMatrix();
-	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherRabbit.x, motherRabbit.y));
+	ofTranslate(kinectProjector->kinectCoordToProjCoord(motherRabbit.x, motherRabbit.y, motherRabbit.z));
 	if (isInverted())
 	{
 		ofRotateDeg(180.0f);
@@ -950,7 +991,7 @@ void CBoidGameController::clearAllAnimals()
 	seekMotherModeActive = false;
 	if (fboVehicles.isAllocated()) {
 		fboVehicles.begin();
-		ofClear(255, 255, 255, 0);
+		ofClear(0, 0, 0, 0);
 		fboVehicles.end();
 	}
 	vehiclesFboHasContent = false;
@@ -967,9 +1008,14 @@ void CBoidGameController::UpdateGUI()
 	gui->getToggle("Draw flipped")->setChecked(doFlippedDrawing);
 }
 
+bool CBoidGameController::isTimedGameIdle() const
+{
+	return GameSequence[CurrentGameSequence] == GAME_STATE_IDLE;
+}
+
 bool CBoidGameController::isIdle()
 {
-	return (GameSequence[CurrentGameSequence] == GAME_STATE_IDLE) && !seekMotherModeActive;
+	return isTimedGameIdle() && !hasAnyVehicles();
 }
 
 void CBoidGameController::onButtonEvent(ofxDatGuiButtonEvent e) {
@@ -981,33 +1027,29 @@ void CBoidGameController::onButtonEvent(ofxDatGuiButtonEvent e) {
 
 void CBoidGameController::onToggleEvent(ofxDatGuiToggleEvent e) {
 	if (e.target->is("Mother fish")) {
-		if (!showMotherFish) {
+		if (e.checked) {
 			if (!addMotherFish())
 				e.target->setChecked(false);
 		}
 		else {
-			showMotherFish = e.checked;
-			if (!showMotherFish) {
-				for (auto& f : fish) {
-					f.resetMother();
-				}
-				updateSeekMotherModeState();
+			showMotherFish = false;
+			for (auto& f : fish) {
+				f.resetMother();
 			}
+			updateSeekMotherModeState();
 		}
 	}
 	else if (e.target->is("Mother rabbit")) {
-		if (!showMotherRabbit) {
+		if (e.checked) {
 			if (!addMotherRabbit())
 				e.target->setChecked(false);
 		}
 		else {
-			showMotherRabbit = e.checked;
-			if (!showMotherRabbit) {
-				for (auto& r : rabbits) {
-					r.resetMother();
-				}
-				updateSeekMotherModeState();
+			showMotherRabbit = false;
+			for (auto& r : rabbits) {
+				r.resetMother();
 			}
+			updateSeekMotherModeState();
 		}
 	}
 	else if (e.target->is("Draw flipped")) {
@@ -1023,11 +1065,15 @@ void CBoidGameController::updateSeekMotherModeState() {
 
 void CBoidGameController::onSliderEvent(ofxDatGuiSliderEvent e) {
 	const int targetCount = std::max(0, static_cast<int>(std::lround(e.value)));
+	bool spawnFailed = false;
 	if (e.target->is("# of fish")) {
 		while (targetCount > static_cast<int>(fish.size())) {
 			const size_t before = fish.size();
 			addNewFish();
-			if (fish.size() == before) break;
+			if (fish.size() == before) {
+				spawnFailed = true;
+				break;
+			}
 		}
 		while (targetCount < static_cast<int>(fish.size())) {
 			fish.pop_back();
@@ -1037,7 +1083,10 @@ void CBoidGameController::onSliderEvent(ofxDatGuiSliderEvent e) {
 		while (targetCount > static_cast<int>(rabbits.size())) {
 			const size_t before = rabbits.size();
 			addNewRabbit();
-			if (rabbits.size() == before) break;
+			if (rabbits.size() == before) {
+				spawnFailed = true;
+				break;
+			}
 		}
 		while (targetCount < static_cast<int>(rabbits.size())) {
 			rabbits.pop_back();
@@ -1047,7 +1096,10 @@ void CBoidGameController::onSliderEvent(ofxDatGuiSliderEvent e) {
 		while (targetCount > static_cast<int>(sharks.size())) {
 			const size_t before = sharks.size();
 			addNewShark();
-			if (sharks.size() == before) break;
+			if (sharks.size() == before) {
+				spawnFailed = true;
+				break;
+			}
 		}
 		while (targetCount < static_cast<int>(sharks.size())) {
 			sharks.pop_back();
@@ -1055,6 +1107,9 @@ void CBoidGameController::onSliderEvent(ofxDatGuiSliderEvent e) {
 		if (sharks.empty()) {
 			dangerBOIDS.clear();
 		}
+	}
+	if (spawnFailed) {
+		UpdateGUI();
 	}
 	updateSeekMotherModeState();
 }

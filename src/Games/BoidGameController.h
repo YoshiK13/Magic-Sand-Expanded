@@ -34,6 +34,8 @@ class CBoidGameController : public BaseGameController
 	public:
 		//! Default constructor
 		CBoidGameController();
+		CBoidGameController(const CBoidGameController&) = delete;
+		CBoidGameController& operator=(const CBoidGameController&) = delete;
 
 		//! Destructor
 		virtual ~CBoidGameController();
@@ -62,6 +64,7 @@ class CBoidGameController : public BaseGameController
 		virtual void setKinectROI(ofRectangle &KROI) override;
 
 		virtual bool isIdle() override;
+		bool isTimedGameIdle() const;
 
 	protected:
 		virtual void drawScene() override;
@@ -96,9 +99,6 @@ class CBoidGameController : public BaseGameController
 
 		ofTrueTypeFont scoreFont;
 		ofTrueTypeFont scoreFontSmall;
-		ofTrueTypeFont nameFont;
-		std::string ScoreText;
-		std::string HiScoreText;
 
 		// Should the boids be drawn flipped
 		// Depending on the direction of the Kinect
@@ -128,8 +128,6 @@ class CBoidGameController : public BaseGameController
 		int CurrentGameSequence;
 
 		void SetupGameSequence();
-
-		std::string debugBaseDir;
 
 		void addNewFish();
 		void addNewShark();

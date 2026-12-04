@@ -73,6 +73,10 @@ public:
     const ofPoint& getVelocity() const {
         return velocity;
     }
+
+    const ofVec2f& getProjectorCoord() const {
+        return projectorCoord;
+    }
     
     const float getAngle() const {
         return angle;
@@ -156,6 +160,7 @@ protected:
 	int spawnTime;
 	int maxAge;
 	int DeathAge;
+	float tailPhase;
 
 	// Should the vehicles been drawn flipped
 	// This variable is shared among all instances 
@@ -238,5 +243,7 @@ private:
     int waitTime;
     int maxWaitingTime;
     int minWaitingTime;
+    ofMesh bodyMesh;
+    ofMesh headMesh;
 };
 

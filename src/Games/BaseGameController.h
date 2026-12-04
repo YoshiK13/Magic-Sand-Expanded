@@ -83,6 +83,11 @@ public:
         return isInverted() ? (projRes.x - x) : x;
     }
 
+    ofRectangle getOrientedROI(const ofRectangle& roi) const {
+        if (!isInverted()) return roi;
+        return ofRectangle(projRes.x - roi.getMaxX(), projRes.y - roi.getMaxY(), roi.width, roi.height);
+    }
+
 protected:
     virtual void drawScene() {}
     virtual void drawHUD() {}

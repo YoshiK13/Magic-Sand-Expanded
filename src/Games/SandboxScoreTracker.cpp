@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #include <sstream>
 #include <time.h>
 #include "ofMain.h"
+#include "../KinectProjector/Utils.h"
 
 CSandboxScoreTracker::CSandboxScoreTracker()
 {
@@ -41,18 +42,16 @@ CSandboxScoreTracker::~CSandboxScoreTracker()
 
 std::string CSandboxScoreTracker::GetDateTimeString()
 {
-	time_t t = time(0);   // get time now
-	struct tm * now = localtime(&t);
-	if (!now)
-		return "00-00-0000-00-00-00";
+	const time_t t = time(0);
+	const std::tm now = ofxCSG::localTimeSafe(t);
 	std::stringstream ss;
 	ss << std::setfill('0')
-		<< std::setw(2) << now->tm_mday << '-'
-		<< std::setw(2) << (now->tm_mon + 1) << '-'
-		<< (now->tm_year + 1900) << '-'
-		<< std::setw(2) << now->tm_hour << '-'
-		<< std::setw(2) << now->tm_min << '-'
-		<< std::setw(2) << now->tm_sec;
+		<< std::setw(2) << now.tm_mday << '-'
+		<< std::setw(2) << (now.tm_mon + 1) << '-'
+		<< (now.tm_year + 1900) << '-'
+		<< std::setw(2) << now.tm_hour << '-'
+		<< std::setw(2) << now.tm_min << '-'
+		<< std::setw(2) << now.tm_sec;
 	return ss.str();
 }
 
@@ -91,6 +90,13 @@ bool CSandboxScoreTracker::AddScore(int score, std::string &scoreImage)
 	}
 	if (score > 0 && (!hadScores || score > prevBest))
 		wasHiScore = true;
+
+	constexpr size_t maxStoredScores = 500;
+	if (scores.size() > maxStoredScores) {
+		scores.resize(maxStoredScores);
+		scoreImages.resize(maxStoredScores);
+		scoreDates.resize(maxStoredScores);
+	}
 
 	return wasHiScore;
 }
@@ -137,7 +143,7 @@ bool CSandboxScoreTracker::SaveScoresXML(std::string &fname)
 		scoreNode.appendChild("image").set(scoreImages[i]);
 		scoreNode.appendChild("date").set(scoreDates[i]);
 	}
-	bool ok = XMLOut.save(fname);
+	bool ok = ofxCSG::saveXmlAtomic(XMLOut, fname, true);
 	if (!ok)
 	{
 		ofLogError("CSandboxScoreTracker") << "Failed to save scores XML to " << ofToDataPath(fname, true);
@@ -147,10 +153,11 @@ bool CSandboxScoreTracker::SaveScoresXML(std::string &fname)
 
 bool CSandboxScoreTracker::LoadScoresXML(std::string &fname)
 {
+	wasHiScore = false;
 	ofXml XMLIn;
 	if (!XMLIn.load(fname))
 	{
-		std::cout << "Could not read " << fname << std::endl;
+		ofLogVerbose("CSandboxScoreTracker") << "Could not read " << fname;
 		return false;
 	}
 	scores.clear();

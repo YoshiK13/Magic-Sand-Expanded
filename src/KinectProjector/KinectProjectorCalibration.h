@@ -38,8 +38,8 @@ class ofxKinectProjectorToolkit
 public:
     ofxKinectProjectorToolkit(ofVec2f projRes, ofVec2f kinectRes);
     
-    bool calibrate(vector<ofVec3f> pairsKinect,
-                   vector<ofVec2f> pairsProjector);
+    bool calibrate(const vector<ofVec3f>& pairsKinect,
+                   const vector<ofVec2f>& pairsProjector);
     
     ofVec2f getProjectedPoint(ofVec3f worldPoint);
     ofMatrix4x4 getProjectionMatrix();

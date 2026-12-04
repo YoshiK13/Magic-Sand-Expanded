@@ -160,6 +160,7 @@ bool CReferenceMapHandler::ReadFromFile()
 
 	ReferenceNames.clear();
 	ReferenceMaps.clear();
+	IDList.clear();
 
 	ofXml XMLIn;
 	if (!XMLIn.load(refName))
@@ -187,7 +188,7 @@ bool CReferenceMapHandler::ReadFromFile()
 	for (auto& mapNode : mapsNode.getChildren("map"))
 	{
 		std::string rn = mapNode.getChild("MapName").getValue();
-		std::string rGT = mapNode.getChild("GroundTruth").getValue();
+		std::string rGT = ofFilePath::getFileName(mapNode.getChild("GroundTruth").getValue());
 		if (rn.empty() || rGT.empty())
 		{
 			ofLogWarning("CReferenceMapHandler") << "Skipping malformed map entry in " << refName;

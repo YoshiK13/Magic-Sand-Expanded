@@ -213,6 +213,26 @@ int main(int argc, char* argv[]) {
 					}
 				}
 				if (std::filesystem::exists(userDataDir, ec)) {
+					// Ensure copied defaults are owner-writable so settings/colormaps can always be saved
+					std::filesystem::permissions(
+						userDataDir,
+						std::filesystem::perms::owner_write,
+						std::filesystem::perm_options::add,
+						ec
+					);
+					ec.clear();
+					for (auto it = std::filesystem::recursive_directory_iterator(userDataDir, ec);
+					     !ec && it != std::filesystem::recursive_directory_iterator();
+					     it.increment(ec)) {
+						std::error_code permEc;
+						std::filesystem::permissions(
+							it->path(),
+							std::filesystem::perms::owner_write,
+							std::filesystem::perm_options::add,
+							permEc
+						);
+					}
+					ec.clear();
 					std::string p = ofFilePath::addTrailingSlash(userDataDir.string());
 					ofSetDataPathRoot(p);
 					std::cout << "[Magic-Sand] Redirected mutable data directory to: " << p << std::endl;

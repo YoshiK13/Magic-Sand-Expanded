@@ -21,13 +21,14 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 
 #include "ofApp.h"
 #include <algorithm>
+#include <cmath>
 
 void ofApp::setup() {
 	// OF basics
 	ofSetFrameRate(60);
 	ofBackground(0);
 	ofSetVerticalSync(true);
-	ofSetLogLevel(OF_LOG_VERBOSE);
+	ofSetLogLevel(OF_LOG_NOTICE);
 	ofSetLogLevel("ofThread", OF_LOG_WARNING);
 	ofSetLogLevel("ofFbo", OF_LOG_ERROR);
 	ofSetLogLevel("ofShader", OF_LOG_ERROR);
@@ -68,9 +69,12 @@ void ofApp::setup() {
 void ofApp::update() {
     // Call kinectProjector->update() first during the update function()
 	kinectProjector->update();
+	const bool isRunning = (kinectProjector->GetApplicationState() == KinectProjector::APPLICATION_STATE_RUNNING);
+	const bool modalOpen = ofxModal::visible();
+	sandSurfaceRenderer->setActive(isRunning);
+	sandSurfaceRenderer->setGuiInteractive(isRunning && !modalOpen);
    	sandSurfaceRenderer->update();
     
-    //if (kinectProjector->isROIUpdated())
 	if (kinectProjector->getKinectROI() != mapGameController.getKinectROI())
 	{
 		ofRectangle kinectROI = kinectProjector->getKinectROI();
@@ -78,12 +82,16 @@ void ofApp::update() {
 		boidGameController.setKinectROI(kinectROI);
 	}
 
-	mapGameController.update();
-	boidGameController.setGuiInteractive(
-		kinectProjector->GetApplicationState() == KinectProjector::APPLICATION_STATE_RUNNING &&
-		mapGameController.isIdle() &&
-		!ofxModal::visible());
-	boidGameController.update();
+	if (isRunning) {
+		mapGameController.update();
+		boidGameController.setGuiInteractive(
+			mapGameController.isIdle() &&
+			boidGameController.isTimedGameIdle() &&
+			!modalOpen);
+		boidGameController.update();
+	} else {
+		boidGameController.setGuiInteractive(false);
+	}
 
 	// Ensure FBO writes in mainWindow context are visible before secondWindow reads shared textures
 	if (ofIsGLProgrammableRenderer()) {
@@ -282,19 +290,31 @@ void ofApp::mouseDragged(int x, int y, int button) {
 	if (ofxModal::visible()) {
 		return;
 	}
+	const ofVec2f kinectRes = kinectProjector->getKinectRes();
+	const float sx = (mainWindowROI.width > 0.0f) ? (kinectRes.x / mainWindowROI.width) : 1.0f;
+	const float sy = (mainWindowROI.height > 0.0f) ? (kinectRes.y / mainWindowROI.height) : 1.0f;
 	// We assume that we only use this during ROI annotation
-	kinectProjector->mouseDragged(x - mainWindowROI.x, y - mainWindowROI.y, button);
+	kinectProjector->mouseDragged(
+		static_cast<int>(std::lround((x - mainWindowROI.x) * sx)),
+		static_cast<int>(std::lround((y - mainWindowROI.y) * sy)),
+		button);
 }
 
 void ofApp::mousePressed(int x, int y, int button) 
 {
-	if (ofxModal::visible())
+	if (ofxModal::visible() || (kinectProjector && kinectProjector->isMouseOverGui(x, y)))
 	{
 		return;
 	}
 	if (mainWindowROI.inside((float)x, (float)y))
 	{
-		kinectProjector->mousePressed(x-mainWindowROI.x, y-mainWindowROI.y, button);
+		const ofVec2f kinectRes = kinectProjector->getKinectRes();
+		const float sx = (mainWindowROI.width > 0.0f) ? (kinectRes.x / mainWindowROI.width) : 1.0f;
+		const float sy = (mainWindowROI.height > 0.0f) ? (kinectRes.y / mainWindowROI.height) : 1.0f;
+		kinectProjector->mousePressed(
+			static_cast<int>(std::lround((x - mainWindowROI.x) * sx)),
+			static_cast<int>(std::lround((y - mainWindowROI.y) * sy)),
+			button);
 	}
 }
 
@@ -302,8 +322,14 @@ void ofApp::mouseReleased(int x, int y, int button) {
 	if (ofxModal::visible()) {
 		return;
 	}
+	const ofVec2f kinectRes = kinectProjector->getKinectRes();
+	const float sx = (mainWindowROI.width > 0.0f) ? (kinectRes.x / mainWindowROI.width) : 1.0f;
+	const float sy = (mainWindowROI.height > 0.0f) ? (kinectRes.y / mainWindowROI.height) : 1.0f;
 	// We assume that we only use this during ROI annotation
-	kinectProjector->mouseReleased(x - mainWindowROI.x, y - mainWindowROI.y, button);
+	kinectProjector->mouseReleased(
+		static_cast<int>(std::lround((x - mainWindowROI.x) * sx)),
+		static_cast<int>(std::lround((y - mainWindowROI.y) * sy)),
+		button);
 
 }
 
@@ -318,7 +344,17 @@ void ofApp::mouseExited(int x, int y) {
 void ofApp::windowResized(int w, int h) {
 	if (kinectProjector) {
 		ofVec2f kinectRes = kinectProjector->getKinectRes();
-		mainWindowROI = ofRectangle((w - kinectRes.x) / 2.0f, (h - kinectRes.y) / 2.0f, kinectRes.x, kinectRes.y);
+		if (kinectRes.x > 0.0f && kinectRes.y > 0.0f && w > 0 && h > 0) {
+			const float scale = std::min(1.0f, std::min(static_cast<float>(w) / kinectRes.x, static_cast<float>(h) / kinectRes.y));
+			const float roiW = kinectRes.x * scale;
+			const float roiH = kinectRes.y * scale;
+			mainWindowROI = ofRectangle(
+				std::max(0.0f, (static_cast<float>(w) - roiW) / 2.0f),
+				std::max(0.0f, (static_cast<float>(h) - roiH) / 2.0f),
+				roiW,
+				roiH
+			);
+		}
 	}
 }
 
@@ -334,6 +370,8 @@ void ofApp::exit() {
 	if (projWindow) {
 		ofRemoveListener(projWindow->events().draw, this, &ofApp::drawProjWindow);
 		ofRemoveListener(projWindow->events().keyPressed, this, &ofApp::onProjKeyPressed);
+		projWindow->setWindowShouldClose();
+		projWindow.reset();
 	}
 	if (fboSyncFence != nullptr) {
 		glDeleteSync(fboSyncFence);

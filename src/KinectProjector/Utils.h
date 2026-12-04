@@ -30,6 +30,8 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #include "ofMain.h"
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <filesystem>
 #include <iomanip>
 #include <locale>
 #include <sstream>
@@ -51,6 +53,48 @@ namespace ofxCSG
 		{
 			ofDirectory::createDirectory(dir, false, true);
 		}
+	}
+
+	inline bool saveXmlAtomic(ofXml& xml, const std::string& path, bool relativeToData = true)
+	{
+		std::string resolved = relativeToData ? ofToDataPath(path, true) : path;
+		ensureParentDirectory(resolved, false);
+		std::filesystem::path targetPath(resolved);
+		std::filesystem::path tmpPath = targetPath;
+		tmpPath += ".tmp";
+		if (!xml.save(tmpPath.string()))
+		{
+			std::error_code rmEc;
+			std::filesystem::remove(tmpPath, rmEc);
+			return false;
+		}
+		std::error_code ec;
+		std::filesystem::rename(tmpPath, targetPath, ec);
+		if (ec)
+		{
+			std::error_code rmEc;
+			std::filesystem::remove(targetPath, rmEc);
+			ec.clear();
+			std::filesystem::rename(tmpPath, targetPath, ec);
+		}
+		if (ec)
+		{
+			std::error_code rmEc;
+			std::filesystem::remove(tmpPath, rmEc);
+			return false;
+		}
+		return true;
+	}
+
+	inline std::tm localTimeSafe(std::time_t t)
+	{
+		std::tm tmOut{};
+#ifdef _WIN32
+		localtime_s(&tmOut, &t);
+#else
+		localtime_r(&t, &tmOut);
+#endif
+		return tmOut;
 	}
 
 	inline bool parseFloatList(const std::string& text, std::vector<float>& out)
@@ -225,7 +269,7 @@ namespace ofxCSG
 	
 	inline float areaOfTriangleSquared(ofVec3f p0, ofVec3f p1, ofVec3f p2)
 	{
-		return (p2 - p1).cross(p0 - p1).lengthSquared() * .5;
+		return (p2 - p1).cross(p0 - p1).lengthSquared() * 0.25f;
 	}
 
 	inline float signedDistanceToPlane(ofVec3f point, ofVec3f planePos, ofVec3f planeNormal)
@@ -241,6 +285,10 @@ namespace ofxCSG
 		
 		sn = -( planeNormal.dot(point - planePos) );
 		sd = planeNormal.dot(planeNormal);
+		if (sd < EPSILON)
+		{
+			return 0.0f;
+		}
 		sb = sn / sd;
 		
 		ofVec3f B = point + sb * planeNormal;
@@ -325,7 +373,12 @@ namespace ofxCSG
 	{
 		ofVec3f diff = p - l0;
 		ofVec3f dir = l1 - l0;
-		float u = diff.dot( dir ) / dir.dot( dir );
+		float denom = dir.dot( dir );
+		if (denom < EPSILON)
+		{
+			return l0;
+		}
+		float u = diff.dot( dir ) / denom;
 		
 		if ( u < 0. )	return l0;
 		else if( u > 1. )	return l1;
@@ -344,11 +397,11 @@ namespace ofxCSG
 		p13 = p1 - p3;
 		p43 = p4 - p3;
 		
-		if (abs(p43.x) < EPSILON && abs(p43.y) < EPSILON && abs(p43.z) < EPSILON)	return false;
+		if (std::abs(p43.x) < EPSILON && std::abs(p43.y) < EPSILON && std::abs(p43.z) < EPSILON)	return false;
 		
 		p21 = p2 - p1;
 		
-		if (abs(p21.x) < EPSILON && abs(p21.y) < EPSILON && abs(p21.z) < EPSILON)	return false;
+		if (std::abs(p21.x) < EPSILON && std::abs(p21.y) < EPSILON && std::abs(p21.z) < EPSILON)	return false;
 		
 		d1343 = p13.x * p43.x + p13.y * p43.y + p13.z * p43.z;
 		d4321 = p43.x * p21.x + p43.y * p21.y + p43.z * p21.z;
@@ -357,7 +410,7 @@ namespace ofxCSG
 		d2121 = p21.x * p21.x + p21.y * p21.y + p21.z * p21.z;
 		
 		denom = d2121 * d4343 - d4321 * d4321;
-		if (abs(denom) < EPSILON)	   return false;
+		if (std::abs(denom) < EPSILON)	   return false;
 		
 		numer = d1343 * d4321 - d1321 * d4343;
 		
@@ -420,7 +473,12 @@ namespace ofxCSG
 		
 		if( c0 != c1 )
 		{
-			float k = (w - planeNormal.dot(l0)) / planeNormal.dot( l1 - l0 );
+			float denom = planeNormal.dot( l1 - l0 );
+			if (std::abs(denom) < EPSILON)
+			{
+				return false;
+			}
+			float k = (w - planeNormal.dot(l0)) / denom;
 			
 			*intersection = lerp( l0, l1, CLAMP(k, 0, 1) ); // the clamp fixed some errors where k > 1
 			
@@ -441,7 +499,7 @@ namespace ofxCSG
 			//no intersection
 			return 0;
 		}
-		if( d0 == 0 && d1 == 0 )
+		if( std::abs(d0 - d1) < EPSILON )
 		{
 			//it's coplanar
 			if( intersection != NULL )
@@ -506,6 +564,10 @@ namespace ofxCSG
 	{
 		ofVec3f normal = (t2 - t1).cross( t0 - t1).normalize();
 		float vn = rayDir.dot(normal);
+		if (std::abs(vn) < EPSILON)
+		{
+			return false;
+		}
 		
 		ofVec3f diff = rayOrigin - t0;
 		float xpn = diff.dot(normal);

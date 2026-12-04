@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
 #ifndef _MapGameController_h_
 #define _MapGameController_h_
 
+#include <unordered_map>
 #include "ofxOpenCv.h"
 #include "ofxCv.h"
 #include "ReferenceMapHandler.h"
@@ -122,7 +123,7 @@ class CMapGameController : public BaseGameController
 		bool SafeReadBinaryImage(cv::Mat &img, const std::string &fname);
 
 		// Compute the DICE score between two binary images.  
-		void CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, cv::Mat& MatchImage, double &DSC);
+		void CompareImages(cv::Mat& I, cv::Mat& T, int Xi, int Yi, cv::Mat& MatchImage, double &DSC, int precomputedNI = -1);
 
 		void DrawScoresOnFBO();
 
@@ -177,10 +178,13 @@ class CMapGameController : public BaseGameController
 		bool ShowScore;
 		bool islandNameRevealed;
 		bool pendingStopAfterWarning;
+		bool pendingRetryCountdown;
 		int lastCountdownDisplayed;
 		float LastTimeEvent;
 		float ButtonPressTime;
 		cv::Rect lastSafeROI;
+		std::unordered_map<std::string, cv::Mat> gtMapCache;
+		std::unordered_map<std::string, cv::Mat> colorMapCache;
 
 		enum eGameState
 		{

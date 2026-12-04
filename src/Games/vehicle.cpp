@@ -53,6 +53,7 @@ Vehicle::Vehicle(std::shared_ptr<KinectProjector> const& k, ofPoint slocation, o
     motherLocation = smotherLocation;
 	spawnTime = GetTimeStamp();
 	isFleeing = false;
+	tailPhase = 0.0f;
 }
 
 void Vehicle::updateBeachDetection(){
@@ -100,13 +101,13 @@ ofPoint Vehicle::bordersEffect(){
     ofPoint target = location;
     if (!internalBorders.inside(futureLocation)){ // Go to the opposite direction
         border = true;
-        if (futureLocation.x < internalBorders.getLeft())
+        if (futureLocation.x <= internalBorders.getLeft())
             target.x = borders.getRight();
-        if (futureLocation.y < internalBorders.getTop())
+        if (futureLocation.y <= internalBorders.getTop())
             target.y = borders.getBottom();
-        if (futureLocation.x > internalBorders.getRight())
+        if (futureLocation.x >= internalBorders.getRight())
             target.x = borders.getLeft();
-        if (futureLocation.y > internalBorders.getBottom())
+        if (futureLocation.y >= internalBorders.getBottom())
             target.y = borders.getTop();
     } else {
         border = false;
@@ -247,27 +248,42 @@ int Vehicle::GetTimeStamp()
 void Vehicle::update(){
     if (!kinectProjector) return;
     projectorCoord = kinectProjector->kinectCoordToProjCoord(location.x, location.y);
+    const float dt = std::clamp(static_cast<float>(ofGetLastFrameTime()), 0.0f, 0.1f);
+    const float speedRatio = (topSpeed > 1e-6f) ? (velocity.length() / topSpeed) : 0.0f;
+    const float fact = 50.0f + 250.0f * speedRatio;
+    tailPhase = std::fmod(tailPhase + dt * fact, 100.0f);
+
     if (!mother || velocity.lengthSquared() != 0)
     {
-        const float dtScale = std::clamp(static_cast<float>(ofGetLastFrameTime()) * 60.0f, 0.1f, 3.0f);
+        const float dtScale = std::clamp(dt * 60.0f, 0.1f, 3.0f);
         velocity += globalVelocityChange * dtScale;
         velocity.limit(topSpeed);
         location += velocity * dtScale;
+        if (borders.width > 0.0f && borders.height > 0.0f) {
+            location.x = ofClamp(location.x, borders.getLeft(), borders.getRight());
+            location.y = ofClamp(location.y, borders.getTop(), borders.getBottom());
+        }
         globalVelocityChange *= 0;
         
-        float desiredAngle = ofRadToDeg(atan2(velocity.y,velocity.x));
-        float angleChange = desiredAngle - angle;
-        angleChange += (angleChange > 180) ? -360 : (angleChange < -180) ? 360 : 0; // To take into account that the difference between -180 and 180 is 0 and not 360
-        angleChange *= velocity.length();
-        if (topSpeed > 1e-6f)
-            angleChange /= topSpeed;
-        angleChange = std::max(std::min(angleChange, maxRotation), -maxRotation);
-        angle += angleChange;
-        if (angle > 180.0f) {
-            angle = std::fmod(angle + 180.0f, 360.0f) - 180.0f;
-        } else if (angle < -180.0f) {
-            angle = std::fmod(angle - 180.0f, 360.0f) + 180.0f;
+        if (velocity.lengthSquared() > 1e-6f) {
+            float desiredAngle = ofRadToDeg(atan2(velocity.y, velocity.x));
+            float angleChange = desiredAngle - angle;
+            angleChange += (angleChange > 180) ? -360 : (angleChange < -180) ? 360 : 0;
+            angleChange *= velocity.length();
+            if (topSpeed > 1e-6f)
+                angleChange /= topSpeed;
+            angleChange = std::max(std::min(angleChange, maxRotation), -maxRotation);
+            angle += angleChange;
+            if (angle > 180.0f) {
+                angle = std::fmod(angle + 180.0f, 360.0f) - 180.0f;
+            } else if (angle < -180.0f) {
+                angle = std::fmod(angle - 180.0f, 360.0f) + 180.0f;
+            }
         }
+    }
+    else
+    {
+        globalVelocityChange *= 0;
     }
 }
 
@@ -293,9 +309,9 @@ void Fish::setup(){
 	isOldest = false;
 	maxAge = 120; // Max two minutes lifetime
 	
-	// Go back in time to create fish that are big at start
-	spawnTime = GetTimeStamp() - ofRandom(maxAge);
+	// Start fish within [0, DeathAge/2] so Frame 1 doesn't trigger a mass die-off
 	DeathAge = maxAge / 4 + ofRandom(3 * maxAge / 4);
+	spawnTime = GetTimeStamp() - ofRandom(DeathAge * 0.5f);
 	UpdateAgeAndSize();
 }
 
@@ -419,7 +435,7 @@ void Fish::computeFlockingForces(std::vector<Fish>& vehicles)
 		const ofPoint& otherLoc = other.getLocation();
 		const ofPoint diff = location - otherLoc;
 		const float dSq = diff.lengthSquared();
-		if (dSq <= 0.0f)
+		if (dSq <= 1e-6f)
 			continue;
 
 		const float sepDist = (size + other.size) * 1.5f;
@@ -533,12 +549,9 @@ void Fish::draw()
 	else
 		ofRotateDeg(angle);
 
-    // Compute tail angle safely
+    // Compute tail angle safely using smoothly integrated phase
     float nv = 0.5f;
-    float speedRatio = (topSpeed > 1e-6f) ? (velocity.length() / topSpeed) : 0.0f;
-    float fact = 50.0f + 250.0f * speedRatio;
-    float phase = std::fmod(ofGetElapsedTimef() * fact, 100.0f);
-    float tailangle = nv / 25.0f * (std::abs(phase - 50.0f) - 25.0f);
+    float tailangle = nv / 25.0f * (std::abs(tailPhase - 50.0f) - 25.0f);
     
     // Color of the fish
     float hsb = (255.0f / 50.0f) * std::abs(std::fmod(ofGetElapsedTimef() * 50.0f, 100.0f) - 50.0f);
@@ -567,6 +580,11 @@ void Fish::draw()
         c.setHsb(static_cast<int>(hsb), 255, 255); // rainbow
         ofSetColor(c);
         ofFill();
+        ofBeginShape();
+        for (const auto& pt : fish.getVertices()) {
+            ofVertex(pt.x, pt.y);
+        }
+        ofEndShape(true);
     } else {
         ofSetColor(c);
         ofNoFill();
@@ -634,7 +652,7 @@ void Rabbit::setup(){
     maxVelocityChange = 1;
     maxRotation = 360;
     topSpeed = 1;
-    velocityIncreaseStep = 2;
+    velocityIncreaseStep = 0.25f;
     maxStraightPath = 20;
     currentStraightPathLength = 0;
     minVelocity = 0.3f;
@@ -644,6 +662,34 @@ void Rabbit::setup(){
     waitCounter = 0;
     waitTime = 0;
     setWait = false;
+
+    const float sc = 1.0f;
+    ofPath bodyPath;
+    bodyPath.curveTo(ofPoint(-2 * sc, 5.5f * sc));
+    bodyPath.curveTo(ofPoint(-2 * sc, 5.5f * sc));
+    bodyPath.curveTo(ofPoint(-9 * sc, 7.5f * sc));
+    bodyPath.curveTo(ofPoint(-17 * sc, 0.0f));
+    bodyPath.curveTo(ofPoint(-9 * sc, -7.5f * sc));
+    bodyPath.curveTo(ofPoint(-2 * sc, -5.5f * sc));
+    bodyPath.curveTo(ofPoint(4 * sc, 0.0f));
+    bodyPath.curveTo(ofPoint(4 * sc, 0.0f));
+    bodyPath.close();
+    bodyMesh = bodyPath.getTessellation();
+
+    ofPath headPath;
+    headPath.curveTo(ofPoint(0.0f, 1.5f * sc));
+    headPath.curveTo(ofPoint(0.0f, 1.5f * sc));
+    headPath.curveTo(ofPoint(-3 * sc, 1.5f * sc));
+    headPath.curveTo(ofPoint(-9 * sc, 3.5f * sc));
+    headPath.curveTo(ofPoint(0.0f, 5.5f * sc));
+    headPath.curveTo(ofPoint(8 * sc, 0.0f));
+    headPath.curveTo(ofPoint(0.0f, -5.5f * sc));
+    headPath.curveTo(ofPoint(-9 * sc, -3.5f * sc));
+    headPath.curveTo(ofPoint(-3 * sc, -1.5f * sc));
+    headPath.curveTo(ofPoint(0.0f, -1.5f * sc));
+    headPath.curveTo(ofPoint(0.0f, -1.5f * sc));
+    headPath.close();
+    headMesh = headPath.getTessellation();
 }
 
 ofPoint Rabbit::wanderEffect(){
@@ -727,7 +773,11 @@ void Rabbit::applyBehaviours(bool seekMother, std::vector<Rabbit>& vehicles){
         } else { // We need to decelerate and then change direction
             if (velocity.lengthSquared() > minVelocity*minVelocity) // We are not stopped yet
             {
-                applyVelocityChange(-oldDir); // Just decelerate
+                ofPoint brake = -velocity;
+                const float dtScale = std::clamp(static_cast<float>(ofGetLastFrameTime()) * 60.0f, 0.1f, 3.0f);
+                const float maxStep = std::min(velocityIncreaseStep, velocity.length() / std::max(dtScale, 0.1f));
+                brake.limit(maxStep);
+                applyVelocityChange(brake);
             } else {
                 velocity = ofPoint(0);
                 setWait = true;
@@ -765,39 +815,14 @@ void Rabbit::draw()//, std::vector<ofVec2f> forces)
         c2.setHsb(255 - static_cast<int>(hsb), 255, 255);
     }
     
-    ofPath body;
-    body.curveTo( ofPoint(-2*sc, 5.5*sc));
-    body.curveTo( ofPoint(-2*sc, 5.5*sc));
-    body.curveTo( ofPoint(-9*sc, 7.5*sc));
-    body.curveTo( ofPoint(-17*sc, 0*sc));
-    body.curveTo( ofPoint(-9*sc, -7.5*sc));
-    body.curveTo( ofPoint(-2*sc, -5.5*sc));
-    body.curveTo( ofPoint(4*sc, 0*sc));
-    body.curveTo( ofPoint(4*sc, 0*sc));
-    body.close();
     ofSetColor(c1);
-    body.setFillColor(c1);
-    body.draw();
+    bodyMesh.draw();
     
     ofSetColor(c2);
     ofDrawCircle(-19*sc, 0, 2*sc);
 
-    ofPath head;
-    head.curveTo( ofPoint(0, 1.5*sc));
-    head.curveTo( ofPoint(0, 1.5*sc));
-    head.curveTo( ofPoint(-3*sc, 1.5*sc));
-    head.curveTo( ofPoint(-9*sc, 3.5*sc));
-    head.curveTo( ofPoint(0, 5.5*sc));
-    head.curveTo( ofPoint(8*sc, 0));
-    head.curveTo( ofPoint(0, -5.5*sc));
-    head.curveTo( ofPoint(-9*sc, -3.5*sc));
-    head.curveTo( ofPoint(-3*sc, -1.5*sc));
-    head.curveTo( ofPoint(0, -1.5*sc));
-    head.curveTo( ofPoint(0, -1.5*sc));
-    head.close();
     ofSetColor(c2);
-    head.setFillColor(c2);
-    head.draw();
+    headMesh.draw();
     
     ofSetColor(c1);
     ofDrawCircle(8.5*sc, 0, 1*sc);
@@ -827,6 +852,7 @@ void Shark::setup()
 	isHunting = false;
 	prayID = -1;
 	timeAtLastMeal = GetTimeStamp();
+	timeAtHuntStart = timeAtLastMeal;
 	setSizeAndSpeed(size);
 }
 
@@ -840,7 +866,7 @@ void Shark::locatePray(std::vector<Fish>& vehicles)
 	for (size_t i = 0; i < vehicles.size(); i++)
 	{
 		float d = (location - vehicles[i].getLocation()).length();
-		if ((d > 0) && (d < huntRadius)) 
+		if ((d >= 0) && (d < huntRadius)) 
 		{
 			if (vehicles[i].getSize() > praySize)
 			{
@@ -853,6 +879,10 @@ void Shark::locatePray(std::vector<Fish>& vehicles)
 	{
 		isHunting = true;
 		timeAtHuntStart = GetTimeStamp();
+	}
+	else
+	{
+		isHunting = false;
 	}
 }
 
@@ -1045,12 +1075,9 @@ void Shark::draw()
 	else
 		ofRotateDeg(angle);
 
-	// Compute tail angle safely
+	// Compute tail angle safely using smoothly integrated phase
 	float nv = 0.5f;
-	float speedRatio = (topSpeed > 1e-6f) ? (velocity.length() / topSpeed) : 0.0f;
-	float fact = 50.0f + 250.0f * speedRatio;
-	float phase = std::fmod(ofGetElapsedTimef() * fact, 100.0f);
-	float tailangle = nv / 25.0f * (std::abs(phase - 50.0f) - 25.0f);
+	float tailangle = nv / 25.0f * (std::abs(tailPhase - 50.0f) - 25.0f);
 
 	// Fish scale
 	float sc = size;
@@ -1090,6 +1117,11 @@ void Shark::draw()
 	}
 	ofSetColor(c);
 	ofFill();
+	ofBeginShape();
+	for (const auto& pt : fish.getVertices()) {
+		ofVertex(pt.x, pt.y);
+	}
+	ofEndShape(true);
 	fish.draw();
 	ofSetColor(StomachCol);
 	ofDrawCircle(0, 0, sc*0.5);

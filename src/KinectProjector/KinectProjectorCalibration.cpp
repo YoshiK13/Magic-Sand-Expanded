@@ -36,13 +36,19 @@ ofxKinectProjectorToolkit::ofxKinectProjectorToolkit(ofVec2f sprojRes, ofVec2f s
     calibrated = false;
 }
 
-bool ofxKinectProjectorToolkit::calibrate(vector<ofVec3f> pairsKinect,
-                                          vector<ofVec2f> pairsProjector) {
-    calibrated = false;
+bool ofxKinectProjectorToolkit::calibrate(const vector<ofVec3f>& pairsKinect,
+                                          const vector<ofVec2f>& pairsProjector) {
     int nPairs = static_cast<int>(pairsKinect.size());
     if (nPairs < 6 || pairsKinect.size() != pairsProjector.size()) {
         ofLogError("ofxKinectProjectorToolkit") << "Insufficient or mismatched calibration point pairs: " << nPairs;
         return false;
+    }
+    for (int i = 0; i < nPairs; i++) {
+        if (!std::isfinite(pairsKinect[i].x) || !std::isfinite(pairsKinect[i].y) || !std::isfinite(pairsKinect[i].z) ||
+            !std::isfinite(pairsProjector[i].x) || !std::isfinite(pairsProjector[i].y)) {
+            ofLogError("ofxKinectProjectorToolkit") << "Non-finite calibration pair at index " << i;
+            return false;
+        }
     }
     cv::Mat A = cv::Mat::zeros(nPairs * 2, 11, CV_64F);
     cv::Mat yMat = cv::Mat::zeros(nPairs * 2, 1, CV_64F);
@@ -142,7 +148,8 @@ bool ofxKinectProjectorToolkit::loadCalibration(string path){
         ofLogWarning("ofxKinectProjectorToolkit") << "Invalid RESOLUTIONS values in " << path;
         return false;
     }
-    if (sprojRes != projRes || skinectRes != kinectRes) {
+    if (std::abs(sprojRes.x - projRes.x) > 0.5f || std::abs(sprojRes.y - projRes.y) > 0.5f ||
+        std::abs(skinectRes.x - kinectRes.x) > 0.5f || std::abs(skinectRes.y - kinectRes.y) > 0.5f) {
         ofLogWarning("ofxKinectProjectorToolkit")
             << "Calibration resolution mismatch in " << path
             << " (saved projector=" << sprojRes << ", kinect=" << skinectRes
@@ -205,7 +212,7 @@ bool ofxKinectProjectorToolkit::saveCalibration(string path){
     for (int i = 0; i < 11; i++) {
         coeffNode.appendChild("COEFF" + ofToString(i)).set(ofxCSG::formatDouble(x[i], 15));
     }
-    bool ok = xml.save(path);
+    bool ok = ofxCSG::saveXmlAtomic(xml, path, true);
     if (!ok) {
         ofLogError("ofxKinectProjectorToolkit") << "Failed to save calibration to " << ofToDataPath(path, true);
     }

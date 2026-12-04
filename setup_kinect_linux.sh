@@ -21,10 +21,9 @@ if [ "$1" = "--uninstall" ]; then
   rm -f /etc/modprobe.d/kinect-blacklist.conf
   rm -f /etc/tmpfiles.d/kinect-usbfs.conf
   rm -f /etc/modprobe.d/kinect-usbfs.conf
-  rm -f /etc/modprobe.d/usbcore.conf
   if command -v udevadm > /dev/null 2>&1; then
     udevadm control --reload-rules || true
-    udevadm trigger || true
+    udevadm trigger --subsystem-match=usb --subsystem-match=sound || true
   fi
   echo "[OK] Kinect v1 rules, driver blacklist, and persistence files removed successfully."
   exit 0
@@ -110,7 +109,7 @@ EOF
 # Reload udev rules
 if command -v udevadm > /dev/null 2>&1; then
   udevadm control --reload-rules || true
-  udevadm trigger || true
+  udevadm trigger --subsystem-match=usb --subsystem-match=sound || true
   echo "[OK] udev rules installed (all PIDs, parent hub autosuspend disabled) and reloaded."
 else
   echo "[WARN] udevadm not found; please restart the system to apply rules."

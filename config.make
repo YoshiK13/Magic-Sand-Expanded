@@ -16,6 +16,9 @@
 #       (default) PROJECT_ROOT = . (this directory)
 #    
 ################################################################################
+# APPNAME = Magic-Sand (ensures consistent binary name regardless of directory name)
+APPNAME = Magic-Sand
+
 # PROJECT_ROOT = .
 
 ################################################################################

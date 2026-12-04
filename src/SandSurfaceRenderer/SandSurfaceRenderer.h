@@ -73,6 +73,8 @@ public:
     void update();
     void drawMainWindow(float x, float y, float width, float height);
     void drawProjectorWindow();
+    void setActive(bool a) { active = a; }
+    void setGuiInteractive(bool interactive) { guiInteractive = interactive; }
     
     // Gui and events functions
     void setupGui();
@@ -149,6 +151,8 @@ private:
     
     // GUI Main interface and Modal
     bool displayGui;
+    bool active;
+    bool guiInteractive;
     bool editColorMap;
     ofxDatGui* gui;
     ofxDatGui* gui2;
@@ -156,6 +160,7 @@ private:
     ofxDatGuiScrollView* colorList;
     int selectedColor;
     shared_ptr<SaveModal> saveModal;
+    shared_ptr<ofxModalAlert> alertModal;
     ofColor undoColor;
 };
 
